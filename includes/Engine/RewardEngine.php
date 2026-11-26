@@ -1,0 +1,237 @@
+<?php
+namespace Vorwerk\Portal\Engine;
+
+use Vorwerk\Portal\Data\Audit;
+use Vorwerk\Portal\Data\Repository;
+use Vorwerk\Portal\Support\Util;
+
+/**
+ * Qualification engine (spec v4 §3). Rewards are items or vouchers; nothing is calculated in the browser.
+ *
+ * counted_sales(), evaluate_advisor() and evaluate_studio() are pure (arrays in, arrays out).
+ * The sync_* methods load from the database and write wp_vw_reward_awards.
+ */
+final class RewardEngine
+{
+    /** A sale counts when it is valid and dated inside the advisor's own window. */
+    public static function counts(?array $enrollment, array $sale): bool
+    {
+        return $enrollment && $sale['status'] === 'valid'
+            && $sale['invoice_date'] >= $enrollment['enroll_date']
+            && $sale['invoice_date'] <= $enrollment['window_end_date'];
+    }
+
+    /** Valid sales dated inside the advisor's own window, oldest first. */
+    public static function counted_sales(?array $enrollment, array $sales): array
+    {
+        if (!$enrollment) {
+            return [];
+        }
+        $out = array_values(array_filter($sales, static fn($s) => self::counts($enrollment, $s)));
+        usort($out, static fn($a, $b) => [$a['invoice_date'], (int) ($a['id'] ?? 0)] <=> [$b['invoice_date'], (int) ($b['id'] ?? 0)]);
+        return $out;
+    }
+
+    /** @return array[] one line per active advisor rule */
+    public static function evaluate_advisor(?array $enrollment, array $sales, array $rules, string $today): array
+    {
+        $counted = self::counted_sales($enrollment, $sales);
+        $lines   = [];
+        foreach ($rules as $r) {
+            if ($r['target_role'] !== 'advisor' || !(int) $r['is_active']) {
+                continue;
+            }
+            $line = [
+                'rule_id' => (int) $r['id'], 'label' => $r['rule_label'], 'metric' => $r['metric_basis'], 'category' => $r['reward_category'],
+                'reward_item_name' => $r['reward_item_name'], 'funded_by' => $r['reward_funded_by'],
+                'threshold' => 1, 'progress' => 0, 'remaining' => 1, 'window_end' => null, 'days_left' => null,
+                'achieved' => false, 'achieved_on' => null, 'status' => 'not_enrolled',
+            ];
+            if ($enrollment) {
+                $end = $enrollment['window_end_date'];
+                if ($r['metric_basis'] === 'enrollment') {
+                    $line['progress']    = 1;
+                    $line['achieved_on'] = $enrollment['enroll_date'];
+                } elseif ($r['metric_basis'] === 'orientation_completed') {
+                    $line['progress']    = (int) $enrollment['orientation_completed'];
+                    $line['achieved_on'] = $line['progress'] ? $enrollment['enroll_date'] : null;
+                } elseif ($r['metric_basis'] === 'personal_units') {
+                    if ($r['window_days'] !== null) {
+                        $end = min($end, Util::add_days($enrollment['enroll_date'], (int) $r['window_days']));
+                    }
+                    $in                  = array_values(array_filter($counted, static fn($s) => $s['invoice_date'] <= $end));
+                    $line['threshold']   = max(1, (int) $r['min_units']);
+                    $line['progress']    = count($in);
+                    $line['achieved_on'] = $in[$line['threshold'] - 1]['invoice_date'] ?? null;
+                    $line['window_end']  = $end;
+                }
+                $line['remaining'] = max(0, $line['threshold'] - $line['progress']);
+                $line['achieved']  = $line['remaining'] === 0;
+                if ($line['achieved']) {
+                    $line['status'] = 'achieved';
+                } elseif ($today <= $end) {
+                    $line['status']    = 'in_progress';
+                    $line['days_left'] = Util::days_between($today, $end);
+                } else {
+                    $line['status'] = 'expired';
+                }
+            }
+            $lines[] = $line;
+        }
+        return $lines;
+    }
+
+    /**
+     * Studio Owner rules (voucher).
+     * "Expired" enrollments still count: a window can only expire after December, so this never lets a late
+     * sale qualify; it stops an earned voucher being cancelled just because the 90 days later ran out.
+     *
+     * @param array[] $recruits each: advisor_id, name, active (bool), enrollment (?array), sales (array[])
+     */
+    public static function evaluate_studio(array $recruits, array $rules, string $today): array
+    {
+        $lines = [];
+        foreach ($rules as $r) {
+            if ($r['target_role'] !== 'studio_owner' || !(int) $r['is_active'] || $r['metric_basis'] !== 'active_advisors_count') {
+                continue;
+            }
+            $need  = max(1, (int) $r['min_units']);
+            $units = max(1, (int) $r['qualifier_min_units']);
+            $from  = $r['fixed_window_start'];
+            $to    = $r['fixed_window_end'];
+            $quals = [];
+            foreach ($recruits as $rc) {
+                $e = $rc['enrollment'] ?? null;
+                if (empty($rc['active']) || !$e || !in_array($e['status'], ['active', 'completed', 'expired'], true)) {
+                    continue;
+                }
+                $in = array_values(array_filter(self::counted_sales($e, $rc['sales'] ?? []), static fn($s) => (!$from || $s['invoice_date'] >= $from)
+                    && (!$to || $s['invoice_date'] <= $to)));
+                if (count($in) >= $units) {
+                    $quals[] = ['advisor_id' => (int) $rc['advisor_id'], 'name' => $rc['name'] ?? '', 'on' => $in[$units - 1]['invoice_date']];
+                }
+            }
+            usort($quals, static fn($a, $b) => [$a['on'], $a['advisor_id']] <=> [$b['on'], $b['advisor_id']]);
+            $achieved = count($quals) >= $need;
+            $lines[]  = [
+                'rule_id' => (int) $r['id'], 'label' => $r['rule_label'], 'category' => $r['reward_category'],
+                'reward_item_name' => $r['reward_item_name'], 'funded_by' => $r['reward_funded_by'],
+                'amount_vnd' => (float) $r['reward_value'], 'needed' => $need, 'qualified' => count($quals),
+                'qualified_advisors' => $quals, 'achieved' => $achieved, 'achieved_on' => $achieved ? $quals[$need - 1]['on'] : null,
+                'window_start' => $from, 'window_end' => $to,
+                'days_left' => $to && $today <= $to ? Util::days_between($today, $to) : null,
+            ];
+        }
+        return $lines;
+    }
+
+    // ------------------------------------------------------------- DB loaders
+
+    public function advisor_lines(int $campaignId, int $advisorId): array
+    {
+        return self::evaluate_advisor(
+            Repository::enrollment_for($campaignId, $advisorId),
+            Repository::sales($campaignId, null, $advisorId),
+            Repository::rules($campaignId),
+            Util::today()
+        );
+    }
+
+    public function studio_lines(int $campaignId, int $studioId): array
+    {
+        $byAdvisor = [];
+        foreach (Repository::sales($campaignId, $studioId) as $s) {
+            $byAdvisor[$s['advisor_id']][] = $s;
+        }
+        $recruits = [];
+        foreach (Repository::enrollments($campaignId, $studioId) as $e) {
+            $p = Repository::profile($e['advisor_id']);
+            if (!$p) {
+                continue;
+            }
+            $recruits[] = [
+                'advisor_id' => $p['id'], 'name' => $p['full_name'], 'active' => $p['status'] === 'active',
+                'enrollment' => $e, 'sales' => $byAdvisor[$p['id']] ?? [],
+            ];
+        }
+        return self::evaluate_studio($recruits, Repository::rules($campaignId), Util::today());
+    }
+
+    /** completed = qualified for the device; expired = window over without qualifying. */
+    private function refresh_enrollment(array $enrollment, array $lines): void
+    {
+        $done   = (bool) array_filter($lines, static fn($l) => $l['category'] === 'tm7_device' && $l['achieved']);
+        $status = $done ? 'completed' : (Util::today() > $enrollment['window_end_date'] ? 'expired' : 'active');
+        if ($status !== $enrollment['status']) {
+            Repository::update('campaign_enrollments', ['status' => $status, 'updated_at' => Util::now()], ['id' => $enrollment['id']]);
+        }
+    }
+
+    /**
+     * Bring one recipient's awards in line with the evaluation.
+     * A system cancellation (updated_by NULL) can be restored; an Admin cancellation never is.
+     */
+    private function write_awards(int $campaignId, int $profileId, int $studioId, array $lines): void
+    {
+        $existing = [];
+        foreach (Repository::awards($campaignId, null, $profileId) as $a) {
+            $existing[$a['rule_id']] = $a;
+        }
+        foreach ($lines as $line) {
+            $row = $existing[$line['rule_id']] ?? null;
+            if ($line['achieved']) {
+                if (!$row) {
+                    $rule = Repository::rule($line['rule_id']);
+                    $id   = Repository::insert('reward_awards', [
+                        'campaign_id' => $campaignId, 'rule_id' => $rule['id'], 'recipient_profile_id' => $profileId, 'studio_id' => $studioId,
+                        'funded_by' => $rule['reward_funded_by'], 'reward_category' => $rule['reward_category'],
+                        'reward_item_name' => $rule['reward_item_name'],
+                        'amount_vnd' => $rule['reward_category'] === 'tm7_device' ? $rule['reward_unit_cost_excl_vat'] : $rule['reward_value'],
+                        'status' => 'earned', 'earned_at' => $line['achieved_on'] . ' 00:00:00',
+                    ]);
+                    if ($id) {
+                        Audit::log('award.earned', 'vw_reward_awards', $id, null, ['recipient' => $profileId, 'rule' => $rule['rule_label']]);
+                    }
+                } elseif ($row['status'] === 'cancelled' && $row['updated_by'] === null) {
+                    Repository::update('reward_awards', ['status' => 'earned', 'earned_at' => $line['achieved_on'] . ' 00:00:00'], ['id' => $row['id']]);
+                    Audit::log('award.restored', 'vw_reward_awards', $row['id'], ['status' => 'cancelled'], ['status' => 'earned']);
+                }
+            } elseif ($row && $row['status'] === 'earned') {
+                Repository::update('reward_awards', ['status' => 'cancelled'], ['id' => $row['id']]);
+                Audit::log('award.cancelled', 'vw_reward_awards', $row['id'], ['status' => 'earned'], ['status' => 'cancelled'], null, 'Condition no longer met.');
+            }
+        }
+    }
+
+    public function sync_studio(int $campaignId, int $studioId): void
+    {
+        $this->write_awards($campaignId, $studioId, $studioId, $this->studio_lines($campaignId, $studioId));
+    }
+
+    /** Re-check one advisor and the studio above them. */
+    public function sync_advisor(int $campaignId, int $advisorId): void
+    {
+        $e = Repository::enrollment_for($campaignId, $advisorId);
+        if (!$e) {
+            return;
+        }
+        $lines = $this->advisor_lines($campaignId, $advisorId);
+        $this->refresh_enrollment($e, $lines);
+        $this->write_awards($campaignId, $advisorId, $e['studio_id'], $lines);
+        $this->sync_studio($campaignId, $e['studio_id']);
+    }
+
+    public function sync_all(int $campaignId): void
+    {
+        $studios = [];
+        foreach (Repository::enrollments($campaignId) as $e) {
+            $lines = $this->advisor_lines($campaignId, $e['advisor_id']);
+            $this->refresh_enrollment($e, $lines);
+            $this->write_awards($campaignId, $e['advisor_id'], $e['studio_id'], $lines);
+            $studios[$e['studio_id']] = true;
+        }
+        foreach (array_keys($studios) as $studioId) {
+            $this->sync_studio($campaignId, $studioId);
+        }
+    }
+}

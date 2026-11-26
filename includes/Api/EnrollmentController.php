@@ -1,0 +1,397 @@
+<?php
+namespace Vorwerk\Portal\Api;
+
+use Vorwerk\Portal\Data\Audit;
+use Vorwerk\Portal\Data\Repository;
+use Vorwerk\Portal\Engine\RewardEngine;
+use Vorwerk\Portal\Support\PrivateFiles;
+use Vorwerk\Portal\Support\Util;
+
+/** Enrollment (spec §5). Studio Owners create and read; only Admin changes anything. */
+final class EnrollmentController extends BaseController
+{
+    private const VN_MOBILE = '/^(0|\+84)(3|5|7|8|9)\d{8}$/';
+
+    public function register(): void
+    {
+        $this->route('/enrollments', 'GET', [$this, 'index'], [$this, 'can_view']);
+        $this->route('/enrollments', 'POST', [$this, 'create'], [$this, 'can_create']);
+        $this->route('/enrollments/(?P<id>\d+)', 'GET', [$this, 'show'], [$this, 'can_view_one']);
+        $this->route('/enrollments/(?P<id>\d+)', 'PATCH', [$this, 'update'], [$this, 'can_manage']);
+        $this->route('/enrollments/(?P<id>\d+)/attachments', 'POST', [$this, 'add_files'], [$this, 'can_manage']);
+        $this->route('/enrollments/(?P<id>\d+)/attachments/(?P<aid>\d+)', 'GET', [$this, 'download'], [$this, 'can_download']);
+        $this->route('/enrollments/(?P<id>\d+)/attachments/(?P<aid>\d+)', 'DELETE', [$this, 'remove_file'], [$this, 'can_manage']);
+    }
+
+    public function can_view_one(\WP_REST_Request $r)
+    {
+        if ($this->is_admin()) {
+            return true;
+        }
+        $e = Repository::enrollment((int) $r['id']);
+        return ($e && $this->may_view($e['studio_id'], $e['advisor_id'])) ? true : $this->auth_error();
+    }
+
+    /** Contracts: Admin, or the Studio Owner of that studio. Never the Advisor. */
+    public function can_download(\WP_REST_Request $r)
+    {
+        if ($this->is_admin()) {
+            return true;
+        }
+        $me = $this->owner();
+        $e  = Repository::enrollment((int) $r['id']);
+        return ($me && $e && $e['studio_id'] === $me['id']) ? true : $this->auth_error();
+    }
+
+    // -------------------------------------------------------------------- read
+
+    private function present(array $e, bool $files): array
+    {
+        $p      = Repository::profile($e['advisor_id']);
+        $studio = Repository::profile($e['studio_id']);
+        $units  = count(RewardEngine::counted_sales($e, Repository::sales($e['campaign_id'], null, $e['advisor_id'])));
+        $out    = [
+            'id' => $e['id'], 'advisor_id' => $e['advisor_id'], 'studio_id' => $e['studio_id'],
+            'studio_name' => $studio['full_name'] ?? '',
+            'advisor' => $p ? $this->public_profile($p) : null,
+            'enroll_date' => $e['enroll_date'], 'contract_signed_date' => $e['contract_signed_date'], 'window_end_date' => $e['window_end_date'],
+            'orientation_completed' => $e['orientation_completed'], 'welcome_package_status' => $e['welcome_package_status'],
+            'status' => $e['status'], 'units' => $units,
+        ];
+        if ($files) {
+            $out['attachments'] = array_map(static fn($a) => [
+                'id' => $a['id'], 'name' => $a['original_name'], 'size' => $a['file_size'], 'mime' => $a['mime_type'],
+            ], Repository::attachments($e['id']));
+        }
+        return $out;
+    }
+
+    public function index(\WP_REST_Request $r)
+    {
+        $campaign = $this->campaign();
+        if (is_wp_error($campaign)) {
+            return $campaign;
+        }
+        $studio  = null;
+        $advisor = null;
+        $files   = true;
+        if ($this->is_admin()) {
+            $studio = (int) $r->get_param('studio_id') ?: null;
+        } else {
+            $me = $this->profile();
+            if ($me['role_type'] === 'vw_studio_owner') {
+                $studio = $me['id'];
+            } else {
+                $advisor = $me['id'];
+                $files   = false;
+            }
+        }
+        $rows = Repository::enrollments($campaign['id'], $studio, $advisor);
+        return rest_ensure_response(array_map(fn($e) => $this->present($e, $files), $rows));
+    }
+
+    public function show(\WP_REST_Request $r)
+    {
+        $e = Repository::enrollment((int) $r['id']);
+        if (!$e) {
+            return $this->error('vw_not_found', 'Enrollment not found.', 404);
+        }
+        $me = $this->profile();
+        return rest_ensure_response($this->present($e, $this->is_admin() || ($me && $me['role_type'] === 'vw_studio_owner')));
+    }
+
+    // ------------------------------------------------------------------ create
+
+    public function create(\WP_REST_Request $r)
+    {
+        if (PrivateFiles::body_too_large()) {
+            return $this->error('vw_too_large', sprintf(__('The upload is larger than the server accepts (%s). Attach smaller files.', 'vorwerk-earning-portal'), ini_get('post_max_size')), 413);
+        }
+        $campaign = $this->campaign();
+        if (is_wp_error($campaign)) {
+            return $campaign;
+        }
+        $admin    = $this->is_admin();
+        $reason   = $this->reason($r);
+        $dryRun   = (bool) $r->get_param('dry_run');
+        $today    = Util::today();
+        $errors   = [];
+        $warnings = [];
+        $override = [];
+
+        // Studio: a Studio Owner is always its own studio; Admin chooses one.
+        $studio   = $admin ? Repository::profile((int) $r->get_param('studio_id')) : $this->owner();
+        $existing = null;
+        if ($admin && (int) $r->get_param('advisor_id')) {
+            $existing = Repository::profile((int) $r->get_param('advisor_id'));
+            if (!$existing || $existing['role_type'] !== 'vw_advisor') {
+                return $this->error('vw_not_found', 'Advisor not found.', 404);
+            }
+            $studio = Repository::profile((int) $existing['parent_studio_id']);
+        }
+        if (!$studio || $studio['role_type'] !== 'vw_studio_owner' || $studio['status'] !== 'active') {
+            return $this->invalid([__('Choose an active Studio Owner.', 'vorwerk-earning-portal')]);
+        }
+
+        $d = [
+            'first_name' => self::name_part($r->get_param('first_name') ?? ($existing['first_name'] ?? '')),
+            'last_name'  => self::name_part($r->get_param('last_name') ?? ($existing['last_name'] ?? '')),
+            'dob'        => Util::date($r->get_param('dob') ?? ($existing['dob'] ?? '')),
+            'email'      => $existing ? (string) $existing['email'] : strtolower(sanitize_email((string) $r->get_param('email'))),
+            'phone'      => self::phone($r->get_param('phone') ?? ($existing['phone'] ?? '')),
+            'contract_signed_date' => Util::date($r->get_param('contract_signed_date')),
+            'enroll_date'          => Util::date($r->get_param('enroll_date')),
+        ];
+
+        foreach (['first_name' => __('First name', 'vorwerk-earning-portal'), 'last_name' => __('Last name', 'vorwerk-earning-portal')] as $key => $label) {
+            if ($d[$key] === '' || mb_strlen($d[$key]) > 80) {
+                $errors[] = sprintf(__('%s is required (up to 80 characters).', 'vorwerk-earning-portal'), $label);
+            }
+        }
+        if (!$d['dob'] || $d['dob'] >= $today) {
+            $errors[] = __('Date of birth must be a valid date in the past.', 'vorwerk-earning-portal');
+        }
+        if (!is_email($d['email'])) {
+            $errors[] = __('A valid email address is required.', 'vorwerk-earning-portal');
+        } elseif (!$existing && (email_exists($d['email']) || username_exists($d['email']) || Repository::email_in_use($d['email']))) {
+            $errors[] = __('This email address is already registered.', 'vorwerk-earning-portal');
+        }
+        if (!preg_match(self::VN_MOBILE, $d['phone'])) {
+            $errors[] = __('Phone must be a Vietnamese mobile number (for example 0912345678).', 'vorwerk-earning-portal');
+        } elseif (Repository::phone_in_use($d['phone'], $existing['id'] ?? 0)) {
+            $warnings[] = __('Another profile already uses this phone number.', 'vorwerk-earning-portal');
+        }
+        if (!$d['contract_signed_date'] || $d['contract_signed_date'] > $today) {
+            $errors[] = __('Contract signing date is required and cannot be in the future.', 'vorwerk-earning-portal');
+        }
+        // Any valid date is accepted (decided 2026-11-26): no enrollment period, future dates allowed.
+        if (!$d['enroll_date']) {
+            $errors[] = __('Enroll date is required.', 'vorwerk-earning-portal');
+        }
+        if ($campaign['status'] !== 'active') {
+            $override[] = __('The campaign is not open for enrollment.', 'vorwerk-earning-portal');
+        }
+        if ($existing && Repository::enrollment_for($campaign['id'], $existing['id'])) {
+            $errors[] = __('This Advisor is already enrolled in the campaign.', 'vorwerk-earning-portal');
+        }
+        if ($override && !($admin && $reason !== '')) {
+            $errors = array_merge($errors, $override, $admin ? [__('Give a reason to override.', 'vorwerk-earning-portal')] : []);
+        }
+
+        $files = PrivateFiles::normalise($_FILES['attachments'] ?? null);
+        if (!$files) {
+            $errors[] = __('Attach at least one contract file (PDF, JPG or PNG).', 'vorwerk-earning-portal');
+        }
+        $errors = array_merge($errors, PrivateFiles::validate($files));
+
+        if ($errors) {
+            return $this->invalid($errors);
+        }
+        $windowEnd = Util::add_days($d['enroll_date'], $this->window_days($campaign['id']));
+        if ($dryRun) {
+            return rest_ensure_response(['ok' => true, 'warnings' => $warnings, 'window_end_date' => $windowEnd]);
+        }
+
+        // One transaction: user, profile, enrollment, attachments, audit.
+        $stored    = [];
+        $newUserId = 0;
+        Repository::begin();
+        $fail = function (\WP_Error $error) use (&$stored, &$newUserId) {
+            Repository::rollback();
+            array_map([PrivateFiles::class, 'remove'], $stored);
+            if ($newUserId) {
+                $this->delete_wp_user($newUserId);
+            }
+            return $error;
+        };
+
+        $now = Util::now();
+        if ($existing) {
+            $advisorId = $existing['id'];
+            $full      = self::full_name($d['first_name'], $d['last_name']);
+            Repository::update('profiles', [
+                'first_name' => $d['first_name'], 'last_name' => $d['last_name'], 'full_name' => $full, 'dob' => $d['dob'],
+                'phone' => $d['phone'], 'updated_at' => $now,
+            ], ['id' => $advisorId]);
+            wp_update_user(['ID' => $existing['wp_user_id'], 'first_name' => $d['first_name'], 'last_name' => $d['last_name'], 'display_name' => $full]);
+        } else {
+            $advisorId = $this->create_member([
+                'email' => $d['email'], 'first_name' => $d['first_name'], 'last_name' => $d['last_name'], 'phone' => $d['phone'],
+                'dob' => $d['dob'], 'role_type' => 'vw_advisor', 'parent' => $studio['id'], 'join_date' => $d['enroll_date'],
+            ]);
+            if (is_wp_error($advisorId)) {
+                return $fail($advisorId);
+            }
+            $newUserId = (int) Repository::profile($advisorId)['wp_user_id'];
+        }
+
+        $enrollmentId = Repository::insert('campaign_enrollments', [
+            'campaign_id' => $campaign['id'], 'advisor_id' => $advisorId, 'studio_id' => $studio['id'],
+            'program_option' => 'option_a_december', 'enroll_date' => $d['enroll_date'], 'contract_signed_date' => $d['contract_signed_date'],
+            'window_end_date' => $windowEnd, 'submitted_by' => get_current_user_id(), 'created_at' => $now, 'updated_at' => $now,
+        ]);
+        if (!$enrollmentId) {
+            return $fail($this->error('vw_duplicate', __('This Advisor is already enrolled in the campaign.', 'vorwerk-earning-portal'), 409));
+        }
+        if (!$this->save_files($enrollmentId, $files, $stored)) {
+            return $fail($this->error('vw_files', __('The attachments could not be saved.', 'vorwerk-earning-portal'), 500));
+        }
+        Audit::log('enrollment.create', 'vw_campaign_enrollments', $enrollmentId, null,
+            $d + ['advisor_id' => $advisorId, 'studio_id' => $studio['id'], 'files' => count($files)], null, $reason);
+        Repository::commit();
+
+        if ($newUserId) {
+            wp_new_user_notification($newUserId, null, 'user'); // "set your password" link
+        }
+        // Vietnamese (site language) even when an English-speaking Admin creates the enrollment.
+        switch_to_locale(get_locale());
+        wp_mail(
+            get_option('admin_email'),
+            __('New Advisor enrollment: Welcome Package pending', 'vorwerk-earning-portal'),
+            sprintf(
+                __("%1\$s was enrolled on %2\$s by studio %3\$s.\nWelcome Package status: pending.", 'vorwerk-earning-portal'),
+                self::full_name($d['first_name'], $d['last_name']), \Vorwerk\Portal\Support\Util::human_date($d['enroll_date']), $studio['full_name']
+            ) . "\n\n" . admin_url('admin.php?page=vw-enrollments')
+        );
+        restore_previous_locale();
+        (new RewardEngine())->sync_advisor($campaign['id'], $advisorId);
+
+        return rest_ensure_response($this->present(Repository::enrollment($enrollmentId), true) + ['warnings' => $warnings]);
+    }
+
+    private function window_days(int $campaignId): int
+    {
+        foreach (Repository::rules($campaignId, false) as $rule) {
+            if ($rule['reward_category'] === 'tm7_device' && $rule['window_days']) {
+                return $rule['window_days'];
+            }
+        }
+        return 90;
+    }
+
+    private function save_files(int $enrollmentId, array $files, array &$stored): bool
+    {
+        foreach ($files as $file) {
+            $row = PrivateFiles::store($file);
+            if (!$row) {
+                return false;
+            }
+            $stored[] = $row['stored_path'];
+            if (!Repository::insert('enrollment_attachments', $row + [
+                'enrollment_id' => $enrollmentId, 'uploaded_by' => get_current_user_id(), 'created_at' => Util::now(),
+            ])) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    // ------------------------------------------------------------------ admin
+
+    public function update(\WP_REST_Request $r)
+    {
+        $e = Repository::enrollment((int) $r['id']);
+        if (!$e) {
+            return $this->error('vw_not_found', 'Enrollment not found.', 404);
+        }
+        $reason = $this->reason($r);
+        if ($reason === '') {
+            return $this->invalid(['A reason is required for every change.']);
+        }
+        $errors = [];
+        $data   = [];
+        foreach (['enroll_date', 'contract_signed_date'] as $key) {
+            if ($r->has_param($key)) {
+                $date = Util::date($r->get_param($key));
+                if (!$date || ($key === 'contract_signed_date' && $date > Util::today())) {
+                    $errors[] = str_replace('_', ' ', ucfirst($key)) . ($key === 'enroll_date' ? ' must be a valid date.' : ' must be a valid date, not in the future.');
+                } elseif ($date !== $e[$key]) {
+                    $data[$key] = $date;
+                }
+            }
+        }
+        if ($r->has_param('orientation_completed')) {
+            $data['orientation_completed'] = (int) (bool) $r->get_param('orientation_completed');
+        }
+        if ($r->has_param('welcome_package_status')) {
+            $status = (string) $r->get_param('welcome_package_status');
+            if (!in_array($status, ['pending', 'sent'], true)) {
+                $errors[] = 'Invalid Welcome Package status.';
+            }
+            $data['welcome_package_status'] = $status;
+        }
+        if ($errors) {
+            return $this->invalid($errors);
+        }
+        if (isset($data['enroll_date'])) {
+            $data['window_end_date'] = Util::add_days($data['enroll_date'], $this->window_days($e['campaign_id']));
+        }
+        if ($data) {
+            Repository::update('campaign_enrollments', $data + ['updated_at' => Util::now()], ['id' => $e['id']]);
+            Audit::log('enrollment.update', 'vw_campaign_enrollments', $e['id'], array_intersect_key($e, $data), $data, null, $reason);
+            (new RewardEngine())->sync_advisor($e['campaign_id'], $e['advisor_id']);
+        }
+        return rest_ensure_response($this->present(Repository::enrollment($e['id']), true));
+    }
+
+    public function add_files(\WP_REST_Request $r)
+    {
+        if (PrivateFiles::body_too_large()) {
+            return $this->error('vw_too_large', 'The upload is larger than the server accepts.', 413);
+        }
+        $e      = Repository::enrollment((int) $r['id']);
+        $reason = $this->reason($r);
+        if (!$e) {
+            return $this->error('vw_not_found', 'Enrollment not found.', 404);
+        }
+        $files  = PrivateFiles::normalise($_FILES['attachments'] ?? null);
+        $errors = PrivateFiles::validate($files);
+        if ($reason === '') {
+            $errors[] = 'A reason is required for every change.';
+        }
+        if (!$files) {
+            $errors[] = 'Choose a file.';
+        } elseif (count($files) + count(Repository::attachments($e['id'])) > PrivateFiles::MAX_FILES) {
+            $errors[] = 'An enrollment holds at most ' . PrivateFiles::MAX_FILES . ' files.';
+        }
+        if ($errors) {
+            return $this->invalid($errors);
+        }
+        $stored = [];
+        if (!$this->save_files($e['id'], $files, $stored)) {
+            return $this->error('vw_files', __('The attachments could not be saved.', 'vorwerk-earning-portal'), 500);
+        }
+        Audit::log('attachment.add', 'vw_enrollment_attachments', $e['id'], null, ['files' => count($files)], null, $reason);
+        return rest_ensure_response($this->present($e, true));
+    }
+
+    private function attachment_of(\WP_REST_Request $r): ?array
+    {
+        $a = Repository::attachment((int) $r['aid']);
+        return ($a && $a['enrollment_id'] === (int) $r['id']) ? $a : null;
+    }
+
+    public function download(\WP_REST_Request $r)
+    {
+        $a = $this->attachment_of($r);
+        if (!$a || !PrivateFiles::send($a)) {
+            return $this->error('vw_not_found', 'File not found.', 404);
+        }
+    }
+
+    public function remove_file(\WP_REST_Request $r)
+    {
+        $a      = $this->attachment_of($r);
+        $reason = $this->reason($r);
+        if (!$a) {
+            return $this->error('vw_not_found', 'File not found.', 404);
+        }
+        if ($reason === '') {
+            return $this->invalid(['A reason is required for every change.']);
+        }
+        Repository::delete('enrollment_attachments', ['id' => $a['id']]);
+        PrivateFiles::remove($a['stored_path']);
+        Audit::log('attachment.delete', 'vw_enrollment_attachments', $a['id'], ['name' => $a['original_name'], 'sha256' => $a['sha256']], null, null, $reason);
+        return rest_ensure_response(['ok' => true]);
+    }
+}

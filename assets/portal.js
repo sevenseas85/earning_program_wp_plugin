@@ -1,0 +1,299 @@
+/* Vorwerk Earning Portal – Alpine component. Registered before Alpine starts. */
+document.addEventListener('alpine:init', () => {
+  const blankEnroll = () => ({ first_name: '', last_name: '', dob: '', email: '', phone: '', contract_signed_date: '', enroll_date: '' });
+  const blankSale = () => ({ advisor_id: '', invoice_date: '', invoice_no: '', serials: [''] });
+
+  Alpine.data('vwPortal', () => ({
+    cfg: window.VW_PORTAL,
+    nonce: window.VW_PORTAL.nonce,
+
+    step: 'login', // login | otp | app | foreign
+    busy: false,
+    error: '',
+    info: '',
+    done: '',
+
+    form: { identifier: '', password: '' },
+    otp: '',
+    challenge: '',
+    emailHint: '',
+    expiresLeft: 0,
+    resendLeft: 0,
+    timer: null,
+
+    me: null,
+    today: '',
+    tab: 'dashboard',
+    viewerId: '',
+    studioId: '', // Admin only: the Studio being worked on
+    reason: '',   // Admin only: override reason
+    team: [],
+    dash: null,
+    chart: null,
+    enrollments: [],
+    sales: [],
+
+    enroll: blankEnroll(),
+    files: [],
+    review: null,
+    sale: blankSale(),
+    saleReview: null,
+    formErr: '',
+
+    // ------------------------------------------------------------ language
+    /** Translated text from PHP; %s placeholders are filled in order. */
+    t(key, ...args) {
+      let i = 0;
+      return String(this.cfg.i18n[key] ?? key).replace(/%s/g, () => args[i++] ?? '');
+    },
+    /** Status codes such as "active" or "voided". */
+    st(code) { return this.t('st_' + code); },
+    saleState(s) { return s.status === 'valid' && !s.counted ? this.t('not_counted') : this.st(s.status); },
+    /** 2026-12-31 -> 31/12/2026 */
+    d(iso) { return iso ? String(iso).slice(0, 10).split('-').reverse().join('/') : ''; },
+
+    // ------------------------------------------------------------ plumbing
+    async request(method, path, body) {
+      const headers = { 'X-WP-Nonce': this.nonce };
+      const isForm = body instanceof FormData;
+      if (body && !isForm) headers['Content-Type'] = 'application/json';
+      const res = await fetch(this.cfg.root + path, {
+        method,
+        credentials: 'same-origin',
+        headers,
+        body: body ? (isForm ? body : JSON.stringify(body)) : undefined,
+      });
+      if (!res.ok) {
+        let data = {};
+        try { data = await res.json(); } catch (e) { /* empty body */ }
+        const err = new Error(data.message || this.t('request_failed', res.status));
+        err.status = res.status;
+        throw err;
+      }
+      return res;
+    },
+    async api(method, path, body) {
+      return (await this.request(method, path, body)).json();
+    },
+    async run(fn, errKey = 'error') {
+      this.busy = true;
+      this[errKey] = '';
+      try { return await fn(); } catch (e) { this[errKey] = e.message; } finally { this.busy = false; }
+    },
+
+    vnd(v) { return new Intl.NumberFormat('vi-VN').format(v || 0) + ' VND'; },
+    mmss(s) { s = Math.max(0, s); return String(Math.floor(s / 60)).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0'); },
+    get isOwner() { return !!(this.me && this.me.profile && this.me.profile.role_type === 'vw_studio_owner'); },
+    get isAdmin() { return !!(this.me && this.me.is_admin); },
+    /** May enroll and record sales: a Studio Owner, or an Admin who has chosen a Studio. */
+    get canWrite() { return this.isOwner || (this.isAdmin && !!this.studioId); },
+    /** Query string that scopes lists to the chosen Studio (Studio Owners are scoped by the server). */
+    get studioQuery() { return this.isAdmin ? '?studio_id=' + encodeURIComponent(this.studioId) : ''; },
+    /** Own Advisors who are active and enrolled. */
+    get sellers() { return this.enrollments.filter(e => e.advisor && e.advisor.status === 'active'); },
+    get fileNames() { return this.files.map(f => f.name).join(', '); },
+
+    // ----------------------------------------------------------- lifecycle
+    init() {
+      if (this.cfg.state === 'portal') { this.step = 'app'; this.boot(); }
+      else if (this.cfg.state === 'foreign') { this.step = 'foreign'; }
+    },
+
+    startTimers() {
+      clearInterval(this.timer);
+      this.timer = setInterval(() => {
+        if (this.expiresLeft > 0) this.expiresLeft--;
+        if (this.resendLeft > 0) this.resendLeft--;
+      }, 1000);
+    },
+
+    // ---------------------------------------------------------- login flow
+    submitLogin() {
+      return this.run(async () => {
+        const d = await this.api('POST', 'auth/login', this.form);
+        this.challenge = d.challenge_token;
+        this.emailHint = d.email_hint;
+        this.expiresLeft = d.expires_in;
+        this.resendLeft = d.resend_in;
+        this.form.password = '';
+        this.otp = '';
+        this.step = 'otp';
+        this.startTimers();
+        this.$nextTick(() => this.$refs.otp && this.$refs.otp.focus());
+      });
+    },
+
+    submitOtp() {
+      return this.run(async () => {
+        const d = await this.api('POST', 'auth/verify-otp', { challenge_token: this.challenge, code: this.otp });
+        this.nonce = d.nonce;
+        clearInterval(this.timer);
+        // Reload so the page shows the dashboard and hides the guest-only sections.
+        window.location.reload();
+      });
+    },
+
+    resend() {
+      return this.run(async () => {
+        const d = await this.api('POST', 'auth/resend-otp', { challenge_token: this.challenge });
+        this.expiresLeft = d.expires_in;
+        this.resendLeft = d.resend_in;
+        this.info = this.t('code_resent');
+      });
+    },
+
+    backToLogin() {
+      clearInterval(this.timer);
+      this.step = 'login';
+      this.error = '';
+      this.info = '';
+    },
+
+    async logout() {
+      try { await this.api('POST', 'auth/logout'); } catch (e) { /* ignore */ }
+      window.location.reload();
+    },
+
+    // ----------------------------------------------------------- app state
+    async boot() {
+      await this.run(async () => {
+        this.me = await this.api('GET', 'portal/me');
+        this.today = this.me.today;
+        await this.fetchDashboard();
+      });
+    },
+
+    async fetchDashboard() {
+      if (this.isAdmin && !this.studioId) { this.dash = null; return; }
+      const q = this.viewerId ? '?advisor_id=' + encodeURIComponent(this.viewerId) : this.studioQuery;
+      this.dash = await this.api('GET', 'dashboard' + q);
+      if (this.dash.view === 'studio') this.team = this.dash.advisors;
+      setTimeout(() => this.drawChart(), 60); // wait for x-if templates to render the canvas
+    },
+    loadDashboard() { return this.run(() => this.fetchDashboard()); },
+
+    /** Switching Studio discards everything loaded or half-typed for the previous one. */
+    changeStudio() {
+      this.viewerId = '';
+      this.team = [];
+      this.dash = null;
+      this.enrollments = [];
+      this.sales = [];
+      this.enroll = blankEnroll();
+      this.files = [];
+      this.sale = blankSale();
+      this.reason = '';
+      if (this.$refs.enrollForm) this.$refs.enrollForm.reset();
+      return this.openTab('dashboard');
+    },
+
+    async openTab(t) {
+      this.tab = t;
+      this.done = '';
+      this.error = '';
+      this.formErr = '';
+      this.review = null;
+      this.saleReview = null;
+      if (t === 'dashboard') await this.loadDashboard();
+      if (t === 'sale' || t === 'records') {
+        await this.run(async () => {
+          this.enrollments = await this.api('GET', 'enrollments' + this.studioQuery);
+          if (t === 'records') this.sales = await this.api('GET', 'sales' + this.studioQuery);
+        });
+      }
+    },
+
+    drawChart() {
+      if (this.chart) { this.chart.destroy(); this.chart = null; }
+      const el = this.$root.querySelector('canvas');
+      if (!el || !window.Chart || !this.dash || this.dash.view !== 'studio') return;
+      const rows = this.dash.advisors.filter(r => r.units > 0).slice(0, 15);
+      if (!rows.length) return;
+      this.chart = new Chart(el, {
+        type: 'bar',
+        data: {
+          labels: rows.map(r => r.name),
+          datasets: [{ label: this.t('chart_label'), data: rows.map(r => r.units), backgroundColor: getComputedStyle(document.documentElement).getPropertyValue('--color-brand').trim() }],
+        },
+        options: { indexAxis: 'y', responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false } }, scales: { x: { beginAtZero: true, ticks: { precision: 0 } } } },
+      });
+    },
+
+    ruleStatus(l) {
+      if (l.status === 'achieved') return this.t('achieved') + (l.achieved_on ? ' · ' + this.d(l.achieved_on) : '');
+      if (l.status === 'in_progress') return this.t('to_go', l.remaining, l.days_left);
+      if (l.status === 'expired') return this.t('window_closed');
+      return this.st(l.status);
+    },
+    hasVoucher(v) { return this.dash.awards.some(a => a.category === v.category); },
+
+    // ------------------------------------------------------------ enrollment
+    pickFiles(e) {
+      this.files = Array.from(e.target.files || []);
+      this.formErr = '';
+      if (this.files.length > 5) this.formErr = this.t('max_files');
+      else if (this.files.some(f => f.size > 20 * 1024 * 1024)) this.formErr = this.t('max_size');
+    },
+    enrollData(dryRun) {
+      const data = new FormData();
+      Object.entries(this.enroll).forEach(([k, v]) => data.append(k, v));
+      this.files.forEach(f => data.append('attachments[]', f));
+      if (this.isAdmin) {
+        data.append('studio_id', this.studioId);
+        data.append('reason', this.reason);
+      }
+      if (dryRun) data.append('dry_run', '1');
+      return data;
+    },
+    reviewEnrollment() {
+      this.done = '';
+      return this.run(async () => {
+        this.review = await this.api('POST', 'enrollments', this.enrollData(true));
+      }, 'formErr');
+    },
+    submitEnrollment() {
+      return this.run(async () => {
+        const e = await this.api('POST', 'enrollments', this.enrollData(false));
+        this.enroll = blankEnroll();
+        this.reason = '';
+        this.files = [];
+        this.$refs.enrollForm.reset();
+        this.review = null;
+        this.done = this.t('enrolled_done', e.advisor.name);
+        await this.fetchDashboard();
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }, 'formErr');
+    },
+
+    // ----------------------------------------------------------------- sales
+    reviewSale() {
+      this.done = '';
+      return this.run(async () => {
+        this.saleReview = await this.api('POST', 'sales', { ...this.sale, reason: this.reason, dry_run: 1 });
+      }, 'formErr');
+    },
+    submitSale() {
+      return this.run(async () => {
+        const d = await this.api('POST', 'sales', { ...this.sale, reason: this.reason });
+        this.sale = blankSale();
+        this.reason = '';
+        this.saleReview = null;
+        this.done = this.t('sales_saved', d.created);
+        await this.fetchDashboard();
+      }, 'formErr');
+    },
+
+    /** Downloads need the REST nonce, so fetch as a blob. */
+    download(enrollmentId, file) {
+      return this.run(async () => {
+        const res = await this.request('GET', 'enrollments/' + enrollmentId + '/attachments/' + file.id);
+        const url = URL.createObjectURL(await res.blob());
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = file.name;
+        a.click();
+        URL.revokeObjectURL(url);
+      });
+    },
+  }));
+});

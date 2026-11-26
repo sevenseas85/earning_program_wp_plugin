@@ -1,0 +1,256 @@
+<?php
+namespace Vorwerk\Portal\Data;
+
+use Vorwerk\Portal\Database\Schema;
+
+/** Thin data-access layer over the custom wp_vw_* tables. All values are prepared. */
+final class Repository
+{
+    private const INTS = [
+        'id', 'wp_user_id', 'parent_studio_id', 'campaign_id', 'advisor_id', 'studio_id', 'enrollment_id', 'rule_id',
+        'recipient_profile_id', 'orientation_completed', 'submitted_by', 'created_by', 'updated_by', 'uploaded_by',
+        'file_size', 'qualifier_min_units', 'min_units', 'max_units', 'window_days', 'max_awards_per_recipient',
+        'priority_order', 'is_active',
+    ];
+
+    public static function t(string $name): string
+    {
+        return Schema::table($name);
+    }
+
+    private static function cast(?array $row): ?array
+    {
+        if ($row === null) {
+            return null;
+        }
+        foreach (self::INTS as $k) {
+            if (isset($row[$k])) {
+                $row[$k] = (int) $row[$k];
+            }
+        }
+        return $row;
+    }
+
+    private static function row(string $sql, array $args = []): ?array
+    {
+        global $wpdb;
+        return self::cast($wpdb->get_row($args ? $wpdb->prepare($sql, ...$args) : $sql, ARRAY_A));
+    }
+
+    private static function rows(string $sql, array $args = []): array
+    {
+        global $wpdb;
+        return array_map([self::class, 'cast'], $wpdb->get_results($args ? $wpdb->prepare($sql, ...$args) : $sql, ARRAY_A) ?: []);
+    }
+
+    /** Build "WHERE" from column => value pairs; null or '' values are ignored. */
+    private static function where(array $filters): array
+    {
+        $where = ['1=1'];
+        $args  = [];
+        foreach ($filters as $column => $value) {
+            if ($value === null || $value === '') {
+                continue;
+            }
+            $where[] = $column . (is_int($value) ? ' = %d' : ' = %s');
+            $args[]  = $value;
+        }
+        return [implode(' AND ', $where), $args];
+    }
+
+    /** Returns the new id, or 0 when the insert failed (for example a unique key collision). */
+    public static function insert(string $table, array $data): int
+    {
+        global $wpdb;
+        $suppress = $wpdb->suppress_errors(true);
+        $ok       = $wpdb->insert(self::t($table), $data);
+        $wpdb->suppress_errors($suppress);
+        return $ok ? (int) $wpdb->insert_id : 0;
+    }
+
+    public static function update(string $table, array $data, array $where): bool
+    {
+        global $wpdb;
+        $suppress = $wpdb->suppress_errors(true);
+        $ok       = $wpdb->update(self::t($table), $data, $where);
+        $wpdb->suppress_errors($suppress);
+        return $ok !== false;
+    }
+
+    public static function delete(string $table, array $where): void
+    {
+        global $wpdb;
+        $wpdb->delete(self::t($table), $where);
+    }
+
+    public static function begin(): void
+    {
+        global $wpdb;
+        $wpdb->query('START TRANSACTION');
+    }
+
+    public static function commit(): void
+    {
+        global $wpdb;
+        $wpdb->query('COMMIT');
+    }
+
+    public static function rollback(): void
+    {
+        global $wpdb;
+        $wpdb->query('ROLLBACK');
+    }
+
+    // ---------------------------------------------------------------- profiles
+
+    public static function profile(int $id): ?array
+    {
+        return self::row('SELECT * FROM ' . self::t('profiles') . ' WHERE id = %d', [$id]);
+    }
+
+    public static function profile_by_user(int $userId): ?array
+    {
+        return self::row('SELECT * FROM ' . self::t('profiles') . ' WHERE wp_user_id = %d', [$userId]);
+    }
+
+    /** @param array{role_type?:string,parent?:int,search?:string} $f */
+    public static function profiles(array $f = []): array
+    {
+        global $wpdb;
+        [$where, $args] = self::where(['role_type' => $f['role_type'] ?? null, 'parent_studio_id' => $f['parent'] ?? null]);
+        if (!empty($f['search'])) {
+            $like   = '%' . $wpdb->esc_like($f['search']) . '%';
+            $where .= ' AND (full_name LIKE %s OR email LIKE %s OR advisor_code LIKE %s OR phone LIKE %s)';
+            array_push($args, $like, $like, $like, $like);
+        }
+        return self::rows('SELECT * FROM ' . self::t('profiles') . " WHERE {$where} ORDER BY full_name ASC LIMIT 2000", $args);
+    }
+
+    public static function advisors_of(int $studioId): array
+    {
+        return self::profiles(['role_type' => 'vw_advisor', 'parent' => $studioId]);
+    }
+
+    public static function email_in_use(string $email, int $exceptProfile = 0): bool
+    {
+        return (bool) self::row('SELECT id FROM ' . self::t('profiles') . ' WHERE email = %s AND id <> %d', [$email, $exceptProfile]);
+    }
+
+    public static function phone_in_use(string $phone, int $exceptProfile = 0): bool
+    {
+        return (bool) self::row('SELECT id FROM ' . self::t('profiles') . ' WHERE phone = %s AND id <> %d', [$phone, $exceptProfile]);
+    }
+
+    public static function code_exists(string $code, int $exceptProfile = 0): bool
+    {
+        return (bool) self::row('SELECT id FROM ' . self::t('profiles') . ' WHERE advisor_code = %s AND id <> %d', [$code, $exceptProfile]);
+    }
+
+    public static function next_code(string $prefix): string
+    {
+        do {
+            $code = $prefix . strtoupper(wp_generate_password(6, false, false));
+        } while (self::code_exists($code));
+        return $code;
+    }
+
+    public static function has_history(int $profileId): bool
+    {
+        return (bool) self::row(
+            'SELECT id FROM ' . self::t('campaign_enrollments') . ' WHERE advisor_id = %d OR studio_id = %d LIMIT 1',
+            [$profileId, $profileId]
+        );
+    }
+
+    // --------------------------------------------------------- campaign, rules
+
+    public static function campaign(int $id): ?array
+    {
+        return self::row('SELECT * FROM ' . self::t('campaigns') . ' WHERE id = %d', [$id]);
+    }
+
+    public static function current_campaign(): ?array
+    {
+        return self::row('SELECT * FROM ' . self::t('campaigns') . ' WHERE campaign_code = %s', [Schema::CAMPAIGN_CODE]);
+    }
+
+    public static function rules(int $campaignId, bool $onlyActive = true): array
+    {
+        return self::rows('SELECT * FROM ' . self::t('matrix_rules') . ' WHERE campaign_id = %d' . ($onlyActive ? ' AND is_active = 1' : '')
+            . ' ORDER BY target_role, priority_order, id', [$campaignId]);
+    }
+
+    public static function rule(int $id): ?array
+    {
+        return self::row('SELECT * FROM ' . self::t('matrix_rules') . ' WHERE id = %d', [$id]);
+    }
+
+    // ------------------------------------------------------------- enrollments
+
+    public static function enrollment(int $id): ?array
+    {
+        return self::row('SELECT * FROM ' . self::t('campaign_enrollments') . ' WHERE id = %d', [$id]);
+    }
+
+    public static function enrollment_for(int $campaignId, int $advisorId): ?array
+    {
+        return self::row('SELECT * FROM ' . self::t('campaign_enrollments') . ' WHERE campaign_id = %d AND advisor_id = %d', [$campaignId, $advisorId]);
+    }
+
+    public static function enrollments(int $campaignId, ?int $studioId = null, ?int $advisorId = null): array
+    {
+        [$where, $args] = self::where(['campaign_id' => $campaignId, 'studio_id' => $studioId, 'advisor_id' => $advisorId]);
+        return self::rows('SELECT * FROM ' . self::t('campaign_enrollments') . " WHERE {$where} ORDER BY enroll_date DESC, id DESC", $args);
+    }
+
+    public static function attachments(int $enrollmentId): array
+    {
+        return self::rows('SELECT * FROM ' . self::t('enrollment_attachments') . ' WHERE enrollment_id = %d ORDER BY id', [$enrollmentId]);
+    }
+
+    public static function attachment(int $id): ?array
+    {
+        return self::row('SELECT * FROM ' . self::t('enrollment_attachments') . ' WHERE id = %d', [$id]);
+    }
+
+    // ------------------------------------------------------------------- sales
+
+    public static function sale(int $id): ?array
+    {
+        return self::row('SELECT * FROM ' . self::t('sales_ledger') . ' WHERE id = %d', [$id]);
+    }
+
+    public static function sales(int $campaignId, ?int $studioId = null, ?int $advisorId = null): array
+    {
+        [$where, $args] = self::where(['campaign_id' => $campaignId, 'studio_id' => $studioId, 'advisor_id' => $advisorId]);
+        return self::rows('SELECT * FROM ' . self::t('sales_ledger') . " WHERE {$where} ORDER BY invoice_date DESC, id DESC LIMIT 5000", $args);
+    }
+
+    public static function serial_exists(string $serial, int $exceptSale = 0): bool
+    {
+        return (bool) self::row('SELECT id FROM ' . self::t('sales_ledger') . ' WHERE serial_no = %s AND id <> %d', [$serial, $exceptSale]);
+    }
+
+    // ------------------------------------------------------------------ awards
+
+    public static function award(int $id): ?array
+    {
+        return self::row('SELECT * FROM ' . self::t('reward_awards') . ' WHERE id = %d', [$id]);
+    }
+
+    public static function awards(int $campaignId, ?int $studioId = null, ?int $recipientId = null, ?string $status = null): array
+    {
+        [$where, $args] = self::where([
+            'a.campaign_id' => $campaignId, 'a.studio_id' => $studioId, 'a.recipient_profile_id' => $recipientId, 'a.status' => $status,
+        ]);
+        return self::rows(
+            'SELECT a.*, r.rule_label, p.full_name AS recipient_name, p.advisor_code, p.email, p.role_type, s.full_name AS studio_name
+             FROM ' . self::t('reward_awards') . ' a
+             JOIN ' . self::t('matrix_rules') . ' r ON r.id = a.rule_id
+             JOIN ' . self::t('profiles') . ' p ON p.id = a.recipient_profile_id
+             LEFT JOIN ' . self::t('profiles') . " s ON s.id = a.studio_id
+             WHERE {$where} ORDER BY a.earned_at DESC, a.id DESC LIMIT 5000",
+            $args
+        );
+    }
+}

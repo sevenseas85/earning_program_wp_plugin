@@ -1,0 +1,231 @@
+<?php
+namespace Vorwerk\Portal\Database;
+
+/** Tables of spec v4 §4 and the DEC2026-TM7 seed (§4.1). */
+final class Schema
+{
+    public const CAMPAIGN_CODE = 'DEC2026-TM7';
+
+    public static function table(string $name): string
+    {
+        global $wpdb;
+        return $wpdb->prefix . 'vw_' . $name;
+    }
+
+    public static function install(): void
+    {
+        global $wpdb;
+        require_once ABSPATH . 'wp-admin/includes/upgrade.php';
+        $opts = 'ENGINE=InnoDB ' . $wpdb->get_charset_collate();
+        $ts   = 'datetime NOT NULL DEFAULT CURRENT_TIMESTAMP';
+        $up   = 'datetime NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP';
+
+        $tables = [
+            'profiles' => "  id bigint(20) unsigned NOT NULL AUTO_INCREMENT,
+  wp_user_id bigint(20) unsigned NOT NULL,
+  role_type enum('vw_admin','vw_studio_owner','vw_advisor') NOT NULL DEFAULT 'vw_advisor',
+  parent_studio_id bigint(20) unsigned DEFAULT NULL,
+  advisor_code varchar(50) DEFAULT NULL,
+  first_name varchar(80) NOT NULL,
+  last_name varchar(80) NOT NULL,
+  full_name varchar(160) NOT NULL,
+  dob date DEFAULT NULL,
+  email varchar(190) DEFAULT NULL,
+  phone varchar(30) DEFAULT NULL,
+  join_date date DEFAULT NULL,
+  status enum('active','inactive') NOT NULL DEFAULT 'active',
+  created_by bigint(20) unsigned DEFAULT NULL,
+  created_at {$ts},
+  updated_at {$up},
+  PRIMARY KEY  (id),
+  UNIQUE KEY idx_wp_user_id (wp_user_id),
+  UNIQUE KEY idx_email (email),
+  UNIQUE KEY idx_advisor_code (advisor_code),
+  KEY idx_phone (phone),
+  KEY idx_parent_studio (parent_studio_id),
+  KEY idx_role_status (role_type,status)",
+
+            'campaigns' => "  id bigint(20) unsigned NOT NULL AUTO_INCREMENT,
+  campaign_code varchar(50) NOT NULL,
+  campaign_name varchar(255) NOT NULL,
+  base_unit_value decimal(15,2) NOT NULL DEFAULT 0.00,
+  start_date datetime NOT NULL,
+  end_date datetime NOT NULL,
+  enroll_open_date date DEFAULT NULL,
+  enroll_close_date date DEFAULT NULL,
+  lock_date datetime DEFAULT NULL,
+  status enum('draft','active','locked','archived') NOT NULL DEFAULT 'draft',
+  created_by bigint(20) unsigned NOT NULL DEFAULT 0,
+  created_at {$ts},
+  updated_at {$up},
+  PRIMARY KEY  (id),
+  UNIQUE KEY idx_campaign_code (campaign_code),
+  KEY idx_status_dates (status,start_date,end_date)",
+
+            'campaign_enrollments' => "  id bigint(20) unsigned NOT NULL AUTO_INCREMENT,
+  campaign_id bigint(20) unsigned NOT NULL,
+  advisor_id bigint(20) unsigned NOT NULL,
+  studio_id bigint(20) unsigned NOT NULL,
+  program_option enum('option_a_december') NOT NULL DEFAULT 'option_a_december',
+  enroll_date date NOT NULL,
+  contract_signed_date date NOT NULL,
+  window_end_date date NOT NULL,
+  orientation_completed tinyint(1) NOT NULL DEFAULT 0,
+  welcome_package_status enum('pending','sent') NOT NULL DEFAULT 'pending',
+  status enum('active','completed','expired') NOT NULL DEFAULT 'active',
+  submitted_by bigint(20) unsigned NOT NULL,
+  created_at {$ts},
+  updated_at {$up},
+  PRIMARY KEY  (id),
+  UNIQUE KEY idx_campaign_advisor (campaign_id,advisor_id),
+  KEY idx_studio_option (studio_id,program_option),
+  KEY idx_enroll_date (enroll_date),
+  KEY idx_window_end (window_end_date)",
+
+            'enrollment_attachments' => "  id bigint(20) unsigned NOT NULL AUTO_INCREMENT,
+  enrollment_id bigint(20) unsigned NOT NULL,
+  original_name varchar(255) NOT NULL,
+  stored_path varchar(500) NOT NULL,
+  mime_type varchar(100) NOT NULL,
+  file_size int(10) unsigned NOT NULL,
+  sha256 char(64) NOT NULL,
+  uploaded_by bigint(20) unsigned NOT NULL,
+  created_at {$ts},
+  PRIMARY KEY  (id),
+  KEY idx_enrollment (enrollment_id)",
+
+            'matrix_rules' => "  id bigint(20) unsigned NOT NULL AUTO_INCREMENT,
+  campaign_id bigint(20) unsigned NOT NULL,
+  rule_label varchar(150) NOT NULL,
+  target_role enum('advisor','studio_owner') NOT NULL,
+  program_option enum('all','option_a_december') NOT NULL DEFAULT 'all',
+  metric_basis enum('personal_units','downline_total_units','combined_units','active_advisors_count','orientation_completed','enrollment') NOT NULL DEFAULT 'personal_units',
+  qualifier_min_units int(10) unsigned NOT NULL DEFAULT 0,
+  min_units int(10) unsigned NOT NULL DEFAULT 0,
+  max_units int(10) unsigned DEFAULT NULL,
+  window_days int(10) unsigned DEFAULT NULL,
+  fixed_window_start date DEFAULT NULL,
+  fixed_window_end date DEFAULT NULL,
+  calculation_mode enum('fixed_per_unit','flat_bonus','percentage_of_base','formula_expr') NOT NULL,
+  reward_category enum('cash_vnd','tm7_device','voucher_vnd','milestone_gift') NOT NULL DEFAULT 'cash_vnd',
+  reward_item_name varchar(150) DEFAULT NULL,
+  reward_funded_by enum('vvn','studio_owner') NOT NULL DEFAULT 'vvn',
+  reward_unit_cost_excl_vat decimal(15,2) DEFAULT NULL,
+  max_awards_per_recipient int(10) unsigned DEFAULT NULL,
+  tier_behavior enum('bracket_only','progressive_slice','cumulative_stack') NOT NULL DEFAULT 'bracket_only',
+  reward_value decimal(15,4) NOT NULL DEFAULT 0.0000,
+  formula_expression varchar(255) DEFAULT NULL,
+  priority_order int(10) unsigned NOT NULL DEFAULT 10,
+  is_active tinyint(1) NOT NULL DEFAULT 1,
+  created_at {$ts},
+  updated_at {$up},
+  PRIMARY KEY  (id),
+  KEY idx_campaign_role (campaign_id,target_role,is_active,priority_order),
+  KEY idx_option_window (program_option,window_days)",
+
+            'sales_ledger' => "  id bigint(20) unsigned NOT NULL AUTO_INCREMENT,
+  campaign_id bigint(20) unsigned NOT NULL,
+  advisor_id bigint(20) unsigned NOT NULL,
+  studio_id bigint(20) unsigned NOT NULL,
+  invoice_date date NOT NULL,
+  invoice_no varchar(50) NOT NULL,
+  serial_no varchar(50) NOT NULL,
+  product_model varchar(30) NOT NULL DEFAULT 'TM7',
+  status enum('valid','voided') NOT NULL DEFAULT 'valid',
+  notes varchar(255) DEFAULT NULL,
+  created_by bigint(20) unsigned NOT NULL,
+  updated_by bigint(20) unsigned DEFAULT NULL,
+  created_at {$ts},
+  updated_at {$up},
+  PRIMARY KEY  (id),
+  UNIQUE KEY idx_serial_no (serial_no),
+  KEY idx_campaign_advisor_date (campaign_id,advisor_id,invoice_date),
+  KEY idx_campaign_studio (campaign_id,studio_id),
+  KEY idx_invoice_no (invoice_no)",
+
+            'reward_awards' => "  id bigint(20) unsigned NOT NULL AUTO_INCREMENT,
+  campaign_id bigint(20) unsigned NOT NULL,
+  rule_id bigint(20) unsigned NOT NULL,
+  recipient_profile_id bigint(20) unsigned NOT NULL,
+  studio_id bigint(20) unsigned NOT NULL,
+  funded_by enum('vvn','studio_owner') NOT NULL DEFAULT 'vvn',
+  reward_category enum('cash_vnd','tm7_device','voucher_vnd','milestone_gift') NOT NULL,
+  reward_item_name varchar(150) DEFAULT NULL,
+  amount_vnd decimal(15,2) DEFAULT NULL,
+  status enum('earned','cancelled') NOT NULL DEFAULT 'earned',
+  earned_at {$ts},
+  updated_by bigint(20) unsigned DEFAULT NULL,
+  PRIMARY KEY  (id),
+  UNIQUE KEY idx_one_award (campaign_id,rule_id,recipient_profile_id),
+  KEY idx_studio_status (studio_id,status)",
+
+            'audit_logs' => "  id bigint(20) unsigned NOT NULL AUTO_INCREMENT,
+  user_id bigint(20) unsigned NOT NULL,
+  action_type varchar(60) NOT NULL,
+  target_table varchar(60) NOT NULL,
+  record_id bigint(20) unsigned NOT NULL,
+  old_value longtext DEFAULT NULL,
+  new_value longtext DEFAULT NULL,
+  reason varchar(255) DEFAULT NULL,
+  ip_address varchar(45) DEFAULT NULL,
+  created_at {$ts},
+  PRIMARY KEY  (id),
+  KEY idx_target (target_table,record_id),
+  KEY idx_user_time (user_id,created_at)",
+        ];
+
+        foreach ($tables as $name => $body) {
+            dbDelta('CREATE TABLE ' . self::table($name) . " (\n{$body}\n) {$opts};");
+        }
+    }
+
+    /** Seed the campaign and its rules once (idempotent). */
+    public static function seed(): void
+    {
+        global $wpdb;
+        $campaigns = self::table('campaigns');
+        $rules     = self::table('matrix_rules');
+        if ($wpdb->get_var($wpdb->prepare("SELECT id FROM {$campaigns} WHERE campaign_code = %s", self::CAMPAIGN_CODE))) {
+            return;
+        }
+        $now = current_time('mysql');
+        $wpdb->insert($campaigns, [
+            'campaign_code'     => self::CAMPAIGN_CODE,
+            'campaign_name'     => 'Chương trình Earning tháng 12 (TM7)',
+            'start_date'        => '2026-12-01 00:00:00',
+            'end_date'          => '2027-02-28 23:59:59',
+            'enroll_open_date'  => '2026-12-01',
+            'enroll_close_date' => '2026-12-31',
+            'lock_date'         => '2027-04-01 00:00:00',
+            'status'            => 'active',
+            'created_by'        => get_current_user_id(),
+            'created_at'        => $now,
+            'updated_at'        => $now,
+        ]);
+        $campaignId = (int) $wpdb->insert_id;
+        if (!$campaignId) {
+            return;
+        }
+
+        $base = [
+            'campaign_id' => $campaignId, 'program_option' => 'option_a_december', 'calculation_mode' => 'flat_bonus',
+            'max_awards_per_recipient' => 1, 'created_at' => $now, 'updated_at' => $now,
+        ];
+        $seed = [
+            ['Bộ quà chào mừng', 'advisor', 'enrollment', 0, 0, null, null, null, 'milestone_gift', 'Tạp dề + túi gấp', 'vvn', 200000, null, 1, 10],
+            ['Bán 6 TM7 trong 90 ngày: đủ điều kiện nhận 1 TM7', 'advisor', 'personal_units', 6, 0, 90, null, null, 'tm7_device', '1 Thermomix TM7', 'studio_owner', 1, 29700000, 1, 20],
+            ['2 Tư vấn viên, mỗi người bán ít nhất 1 TM7 trong tháng 12', 'studio_owner', 'active_advisors_count', 2, 1, 90, '2026-12-01', '2026-12-31', 'voucher_vnd', 'Phiếu quà tặng 2.500.000 VND', 'vvn', 2500000, null, 1, 10],
+            ['Bán 1 máy trong 60 ngày', 'advisor', 'personal_units', 1, 0, 60, null, null, 'milestone_gift', 'Vinh danh + ly giữ nhiệt', 'vvn', 200000, null, 0, 30],
+            ['Bán 2 máy trong 60 ngày', 'advisor', 'personal_units', 2, 0, 60, null, null, 'milestone_gift', 'Tai nghe', 'vvn', 1500000, null, 0, 40],
+        ];
+        foreach ($seed as [$label, $role, $metric, $min, $qualifier, $window, $from, $to, $category, $item, $funder, $value, $cost, $active, $priority]) {
+            $wpdb->insert($rules, $base + [
+                'rule_label' => $label, 'target_role' => $role, 'metric_basis' => $metric, 'min_units' => $min,
+                'qualifier_min_units' => $qualifier, 'window_days' => $window, 'fixed_window_start' => $from,
+                'fixed_window_end' => $to, 'reward_category' => $category, 'reward_item_name' => $item,
+                'reward_funded_by' => $funder, 'reward_value' => $value, 'reward_unit_cost_excl_vat' => $cost,
+                'is_active' => $active, 'priority_order' => $priority,
+            ]);
+        }
+    }
+}

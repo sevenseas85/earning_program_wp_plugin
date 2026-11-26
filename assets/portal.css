@@ -1,0 +1,174 @@
+/* Vorwerk Earning – home page + portal styles.
+   Rules: flexbox only (no grid), no absolute/fixed (only a sticky nav), every colour,
+   size and spacing value is a custom property defined once in :root, no pseudo-elements. */
+
+:root {
+  /* colour: from Astra (Customize -> Global -> Colors); the second value is only a fallback */
+  --color-brand: var(--ast-global-color-0, #00ac46);
+  --color-brand-dark: var(--ast-global-color-1, #008a38);
+  --color-ink: var(--ast-global-color-3, #2f3b40);
+  --color-white: var(--ast-global-color-4, #ffffff);
+  --color-brand-tint: var(--ast-global-color-5, #e6f6ec);
+  --color-surface: var(--ast-global-color-7, #f4f5f3);
+  --color-muted: color-mix(in srgb, var(--color-ink) 75%, var(--color-white));
+  --color-line: color-mix(in srgb, var(--color-ink) 15%, var(--color-white));
+  --color-error: #c62828;
+  --color-warn-bg: #fff4dc;
+  --color-warn-ink: #7a4b00;
+
+
+  /* font size */
+  --fs-xs: 0.8125rem;
+  --fs-sm: 0.9375rem;
+  --fs-base: 1rem;
+  --fs-md: 1.125rem;
+  --fs-xl: 1.75rem;
+  --fs-2xl: 2.25rem;
+  --fs-hero: 3rem;
+  --fs-kpi: 2rem;
+  --fs-otp: 1.75rem;
+
+  /* font weight / line / tracking */
+  --fw-regular: 400;
+  --fw-medium: 600;
+  --fw-bold: 700;
+  --lh-tight: 1.15;
+  --lh-body: 1.55;
+  --track-caps: 0.08em;
+  --track-otp: 0.45em;
+
+  /* spacing */
+  --sp-1: 0.25rem;
+  --sp-2: 0.5rem;
+  --sp-3: 0.75rem;
+  --sp-4: 1rem;
+  --sp-5: 1.5rem;
+  --sp-6: 2rem;
+  --sp-8: 4.5rem;
+
+  /* shape */
+  --radius-sm: 0.5rem;
+  --radius-md: 0.875rem;
+  --radius-pill: 62rem;
+  --border: 1px;
+  --border-thick: 3px;
+  --shadow-card: 0 0.25rem 1.5rem rgba(29, 29, 27, 0.08);
+  --dot: 0.625rem;
+
+  /* size */
+  --w-page: 72rem;
+  --w-kpi: 11rem;
+  --w-select: 14rem;
+  --w-control: 21rem;
+  --w-units: 7rem;
+  --h-bar: 0.75rem;
+  --h-input: 2.75rem;
+  --pad-cell: 10px;
+  --ratio-band: 21 / 9;
+  --opacity-off: 0.5;
+  --ease: 0.2s ease;
+}
+
+.vw-portal, .vw-portal * { box-sizing: border-box; }
+
+.vw-portal {
+  margin: 0;
+  background: var(--color-white);
+  color: var(--color-ink);
+}
+
+[x-cloak] { display: none !important; }
+
+.vw-portal h1, .vw-portal h2, .vw-portal h3, .vw-portal h4, .vw-portal p, .vw-portal ul { margin: 0; }
+/* Headings take family, weight, colour and H2 size from Astra typography; card titles stay compact. */
+.vw-portal h3 { font-size: var(--fs-md); }
+.vw-portal a { color: var(--color-brand-dark); }
+.vw-portal img { max-width: 100%; height: auto; display: block; }
+
+/* ---------- layout ---------- */
+
+.vw-portal .wrap { width: 100%; max-width: var(--w-page); margin: 0 auto; padding: 0 var(--sp-5); }
+.vw-portal .stack { display: flex; flex-direction: column; gap: var(--sp-4); }
+
+/* ---------- buttons ---------- */
+
+/* Colour, radius, padding and font come from Astra (Customize -> Global -> Buttons). */
+.vw-portal .button-primary { display: inline-flex; align-items: center; justify-content: center; cursor: pointer; text-decoration: none; }
+.vw-portal .button-primary:disabled { opacity: var(--opacity-off); cursor: not-allowed; }
+.vw-portal .button-wide { width: 100%; }
+.vw-portal .link-button { background: none; border: 0; border-radius: 0; padding: 0; font-weight: var(--fw-regular); font: inherit; font-size: var(--fs-sm); color: var(--color-brand-dark); cursor: pointer; text-decoration: underline; }
+.vw-portal .link-button:hover { color: var(--color-brand); }
+.vw-portal .link-button:disabled { color: var(--color-muted); cursor: default; text-decoration: none; }
+
+/* ---------- cards ---------- */
+
+.vw-portal .card { background: var(--color-white); border-radius: var(--radius-md); box-shadow: var(--shadow-card); padding: var(--sp-5); display: flex; flex-direction: column; gap: var(--sp-4); min-width: 0; }
+.vw-portal .muted { color: var(--color-muted); font-size: var(--fs-sm); }
+
+/* ---------- forms ---------- */
+
+.vw-portal .field { display: flex; flex-direction: column; gap: var(--sp-1); font-size: var(--fs-sm); font-weight: var(--fw-medium); min-width: 0; }
+.vw-portal .form-row .field { flex: 1 1 var(--w-select); }
+.vw-portal .field-hint { font-weight: var(--fw-regular); color: var(--color-muted); }
+.vw-portal .input {
+  width: 100%; min-height: var(--h-input); padding: 0 var(--sp-3); font: inherit; line-height: var(--lh-tight); font-weight: var(--fw-regular); color: var(--color-ink);
+  background: var(--color-white); border: var(--border) solid var(--color-line); border-radius: var(--radius-sm);
+}
+.vw-portal .input:focus-visible { outline: var(--border-thick) solid var(--color-brand-tint); border-color: var(--color-brand); }
+.vw-portal .input:disabled { background: var(--color-surface); }
+.vw-portal .input-otp { text-align: center; font-size: var(--fs-otp); letter-spacing: var(--track-otp); }
+.vw-portal .input-units { max-width: var(--w-units); }
+.vw-portal .form-row { display: flex; flex-wrap: wrap; gap: var(--sp-4); }
+.vw-portal .form-foot { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: var(--sp-3); }
+.vw-portal .msg-error { color: var(--color-error); font-size: var(--fs-sm); }
+.vw-portal .msg-ok { color: var(--color-brand-dark); font-size: var(--fs-sm); }
+
+/* ---------- signed-in app ---------- */
+
+.vw-portal .app { padding: var(--sp-6) 0 var(--sp-8); }
+.vw-portal .app-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-end; gap: var(--sp-4); margin-bottom: var(--sp-5); }
+.vw-portal .controls { display: flex; flex-wrap: wrap; gap: var(--sp-4); align-items: flex-end; margin-bottom: var(--sp-5); }
+.vw-portal .controls .field { flex: 0 1 var(--w-control); }
+.vw-portal .tabs { display: flex; flex-wrap: wrap; gap: var(--sp-1); border-bottom: var(--border) solid var(--color-line); margin-bottom: var(--sp-5); }
+.vw-portal .tab { background: none; border: 0; border-radius: var(--radius-sm); border-bottom: var(--border-thick) solid transparent; padding: var(--sp-3) var(--sp-4); font: inherit; font-weight: var(--fw-medium); color: var(--color-ink); cursor: pointer; transition: background var(--ease), color var(--ease); }
+.vw-portal .tab-on { background: var(--color-brand); border-bottom-color: var(--color-brand); color: var(--color-white); }
+.vw-portal .tab:hover, .vw-portal .tab:active, .vw-portal .tab:focus { background: var(--color-brand); border-bottom-color: var(--color-brand); color: var(--color-white); }
+.vw-portal .kpis { display: flex; flex-wrap: wrap; gap: var(--sp-4); }
+.vw-portal .kpi { flex: 1 1 var(--w-kpi); background: var(--color-white); border-radius: var(--radius-md); box-shadow: var(--shadow-card); padding: var(--sp-4); display: flex; flex-direction: column; gap: var(--sp-1); }
+.vw-portal .kpi-label { font-size: var(--fs-xs); text-transform: uppercase; letter-spacing: var(--track-caps); color: var(--color-muted); }
+.vw-portal .kpi-value { font-size: var(--fs-kpi); font-weight: var(--fw-bold); line-height: var(--lh-tight); }
+.vw-portal .kpi-brand { color: var(--color-brand-dark); }
+.vw-portal .bar { height: var(--h-bar); background: var(--color-surface); border-radius: var(--radius-pill); overflow: hidden; }
+.vw-portal .bar-fill { height: 100%; background: var(--color-brand); border-radius: var(--radius-pill); transition: width var(--ease); }
+.vw-portal .table-wrap { overflow-x: auto; }
+.vw-portal .table { width: 100%; border-collapse: collapse; font-size: var(--fs-sm); }
+.vw-portal .table th, .vw-portal .table td { border: var(--border) solid var(--color-line); padding: var(--pad-cell); }
+.vw-portal .table th { text-align: center; font-weight: var(--fw-bold); color: var(--color-ink); background: var(--color-surface); }
+.vw-portal .table td.num { text-align: right; }
+.vw-portal .badge { display: inline-block; padding: var(--sp-1) var(--sp-3); border-radius: var(--radius-pill); font-size: var(--fs-xs); background: var(--color-brand-tint); color: var(--color-brand-dark); }
+.vw-portal .badge-off { background: var(--color-surface); color: var(--color-muted); }
+.vw-portal .notice { background: var(--color-warn-bg); color: var(--color-warn-ink); border-radius: var(--radius-sm); padding: var(--sp-1) var(--sp-3); font-size: var(--fs-sm); }
+.vw-portal .card-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: var(--sp-3); }
+.vw-portal .card-title { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-2); }
+
+.vw-portal ul { padding-left: var(--sp-5); }
+.vw-portal .table tbody th { text-align: left; }
+.vw-portal input[type="file"].input { padding: var(--sp-2) var(--sp-3); }
+.vw-portal .form-row { align-items: flex-end; }
+.vw-portal .tab:not(.tab-on):focus:not(:focus-visible):not(:hover) { background: none; border-bottom-color: transparent; color: var(--color-ink); }
+
+/* ---------- tablet ---------- */
+@media (max-width: 960px) {
+  :root { --fs-hero: 2.5rem; --fs-2xl: 2rem; --sp-8: 3.5rem; }
+}
+
+/* ---------- mobile ---------- */
+@media (max-width: 640px) {
+  :root { --fs-hero: 2rem; --fs-2xl: 1.625rem; --fs-kpi: 1.625rem; --sp-8: 2.5rem; --sp-5: 1.25rem; }
+  .vw-portal .kpi { flex-basis: calc(50% - var(--sp-4)); }
+  .vw-portal .controls .field { flex-basis: 100%; }
+}
+
+/* ---------- portal inside the front page (page block styles live in Customize -> Additional CSS) ---------- */
+.vw-hero .vw-portal { background: transparent; }
+.vw-portal .vw-login .card, .vw-portal > .card { box-shadow: var(--shadow-card); }

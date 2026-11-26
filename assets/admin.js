@@ -1,0 +1,223 @@
+/* Vorwerk Earning Portal – wp-admin console (Alpine components). */
+(function () {
+  const cfg = window.VW_ADMIN;
+
+  async function request(method, path, body) {
+    const headers = { 'X-WP-Nonce': cfg.nonce, Accept: 'application/json' };
+    // Ask for messages in the admin's own language, not the (Vietnamese) site language.
+    const url = new URL(cfg.root + path, window.location.href);
+    url.searchParams.set('_locale', 'user');
+    const isForm = body instanceof FormData;
+    if (body && !isForm) headers['Content-Type'] = 'application/json';
+    const res = await fetch(url, {
+      method, credentials: 'same-origin', headers,
+      body: body ? (isForm ? body : JSON.stringify(body)) : undefined,
+    });
+    if (!res.ok) {
+      let data = {};
+      try { data = await res.json(); } catch (e) { /* empty */ }
+      throw new Error(data.message || 'Request failed (' + res.status + ')');
+    }
+    return res;
+  }
+  const api = async (method, path, body) => (await request(method, path, body)).json();
+
+  /** Shared busy / error / success handling. */
+  const base = () => ({
+    msg: '', err: '', busy: false, today: cfg.today,
+    async run(fn, ok = '') {
+      this.busy = true; this.msg = ''; this.err = '';
+      try { await fn(); this.msg = ok; } catch (e) { this.err = e.message; window.scrollTo({ top: 0, behavior: 'smooth' }); } finally { this.busy = false; }
+    },
+  });
+  /** Merge keeping getters intact (object spread would evaluate them once). */
+  const component = (own) => () => Object.defineProperties(base(), Object.getOwnPropertyDescriptors(own()));
+  const matches = (term, ...values) => !term || values.join(' ').toLowerCase().includes(term.toLowerCase());
+
+  document.addEventListener('alpine:init', () => {
+    // ---------------------------------------------------- campaign & rules
+    Alpine.data('vwCampaign', component(() => ({
+      form: null, rules: [],
+      async init() { await this.run(async () => this.apply(await api('GET', 'admin/campaign'))); },
+      apply(d) {
+        this.form = { ...d.campaign, lock_date: (d.campaign.lock_date || '').slice(0, 10) };
+        this.rules = d.rules;
+      },
+      save() { return this.run(async () => this.apply(await api('PATCH', 'admin/campaign', this.form)), 'Campaign saved.'); },
+      saveRule(r) { return this.run(async () => this.apply(await api('PATCH', 'admin/rules/' + r.id, r)), 'Rule saved and rewards re-checked.'); },
+    })));
+
+    // --------------------------------------------------------- enrollments
+    Alpine.data('vwEnrollments', component(() => ({
+      list: [], users: [], studios: [], search: '', create: null, edit: null,
+      async init() { await this.run(() => this.load()); },
+      async load() {
+        this.list = await api('GET', 'enrollments');
+        const d = await api('GET', 'admin/users');
+        this.users = d.users; this.studios = d.studios;
+      },
+      get filtered() { return this.list.filter((e) => matches(this.search, e.advisor.name, e.advisor.email, e.studio_name)); },
+      get unenrolled() {
+        const done = new Set(this.list.map((e) => e.advisor_id));
+        return this.users.filter((u) => u.role_type === 'vw_advisor' && u.status === 'active' && !done.has(u.id));
+      },
+      add() {
+        this.edit = null; this.msg = ''; this.err = '';
+        this.create = { advisor_id: '', studio_id: '', first_name: '', last_name: '', dob: '', email: '', phone: '', contract_signed_date: '', enroll_date: '', reason: '' };
+      },
+      pickAdvisor() {
+        const a = this.users.find((u) => String(u.id) === String(this.create.advisor_id));
+        Object.assign(this.create, a
+          ? { first_name: a.first_name, last_name: a.last_name, email: a.email, phone: a.phone, dob: a.dob || '' }
+          : { first_name: '', last_name: '', email: '', phone: '', dob: '' });
+      },
+      submit(ev) {
+        return this.run(async () => {
+          const data = new FormData();
+          Object.entries(this.create).forEach(([k, v]) => { if (v !== '') data.append(k, v); });
+          Array.from(ev.target.querySelector('input[type=file]').files).forEach((f) => data.append('attachments[]', f));
+          await api('POST', 'enrollments', data);
+          this.create = null;
+          await this.load();
+        }, 'Enrollment created.');
+      },
+      open(e) {
+        this.create = null; this.msg = ''; this.err = '';
+        this.edit = { ...e, orientation_completed: String(e.orientation_completed), reason: '' };
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      },
+      save() {
+        return this.run(async () => {
+          const e = this.edit;
+          await api('PATCH', 'enrollments/' + e.id, {
+            enroll_date: e.enroll_date, contract_signed_date: e.contract_signed_date, welcome_package_status: e.welcome_package_status,
+            orientation_completed: Number(e.orientation_completed), reason: e.reason,
+          });
+          this.edit = null;
+          await this.load();
+        }, 'Enrollment updated.');
+      },
+      addFiles(ev) {
+        const form = ev.target;
+        return this.run(async () => {
+          const data = new FormData();
+          Array.from(form.querySelector('input[type=file]').files).forEach((f) => data.append('attachments[]', f));
+          data.append('reason', form.querySelector('input[name=reason]').value);
+          const e = await api('POST', 'enrollments/' + this.edit.id + '/attachments', data);
+          this.edit.attachments = e.attachments;
+          form.reset();
+          await this.load();
+        }, 'Files added.');
+      },
+      removeFile(f) {
+        const reason = prompt('Delete "' + f.name + '"? Give a reason:');
+        if (!reason) return;
+        return this.run(async () => {
+          await api('DELETE', 'enrollments/' + this.edit.id + '/attachments/' + f.id + '?reason=' + encodeURIComponent(reason));
+          this.edit.attachments = this.edit.attachments.filter((x) => x.id !== f.id);
+          await this.load();
+        }, 'File deleted.');
+      },
+      download(id, f) {
+        return this.run(async () => {
+          const res = await request('GET', 'enrollments/' + id + '/attachments/' + f.id);
+          const url = URL.createObjectURL(await res.blob());
+          const a = document.createElement('a');
+          a.href = url; a.download = f.name; a.click();
+          URL.revokeObjectURL(url);
+        });
+      },
+    })));
+
+    // --------------------------------------------------------------- sales
+    Alpine.data('vwSales', component(() => ({
+      list: [], enrollments: [], search: '', edit: null, notice: '',
+      form: { advisor_id: '', invoice_date: '', invoice_no: '', serials: '', reason: '' },
+      async init() { await this.run(() => this.load()); },
+      async load() { this.list = await api('GET', 'sales'); this.enrollments = await api('GET', 'enrollments'); },
+      get filtered() { return this.list.filter((s) => matches(this.search, s.serial_no, s.invoice_no, s.advisor_name)); },
+      add() {
+        return this.run(async () => {
+          const d = await api('POST', 'sales', this.form);
+          this.form = { advisor_id: '', invoice_date: '', invoice_no: '', serials: '', reason: '' };
+          await this.load();
+          this.notice = (d.warnings || []).join(' ');
+        }, 'Sales saved.').then(() => { if (this.notice) this.msg += ' ' + this.notice; });
+      },
+      save() {
+        return this.run(async () => {
+          const s = this.edit;
+          await api('PATCH', 'sales/' + s.id, {
+            advisor_id: Number(s.advisor_id), invoice_date: s.invoice_date, invoice_no: s.invoice_no, serial_no: s.serial_no,
+            status: s.status, reason: s.reason,
+          });
+          this.edit = null;
+          await this.load();
+        }, 'Sale updated.');
+      },
+    })));
+
+    // ------------------------------------------------------------- rewards
+    Alpine.data('vwRewards', component(() => ({
+      rows: [], status: '',
+      async init() { await this.run(() => this.load()); },
+      async load() { this.rows = await api('GET', 'reward-awards?status=' + this.status); },
+      cancel(a) {
+        const reason = prompt('Cancel this award for ' + a.recipient_name + '? It will not be restored automatically. Give a reason:');
+        if (!reason) return;
+        return this.run(async () => {
+          await api('PATCH', 'reward-awards/' + a.id, { status: 'cancelled', reason });
+          await this.load();
+        }, 'Award cancelled.');
+      },
+      exportCsv() {
+        const head = ['earned_at', 'recipient_name', 'recipient_code', 'email', 'studio_name', 'item', 'amount_vnd', 'funded_by', 'status'];
+        // A leading =, +, - or @ would run as a formula in a spreadsheet.
+        const esc = (v) => { const s = String(v ?? ''); return '"' + (/^[=+\-@\t\r]/.test(s) ? "'" + s : s).replace(/"/g, '""') + '"'; };
+        const lines = [head.join(',')].concat(this.rows.map((a) => head.map((k) => esc(a[k])).join(',')));
+        const url = URL.createObjectURL(new Blob(['﻿' + lines.join('\n')], { type: 'text/csv;charset=utf-8' }));
+        const link = document.createElement('a');
+        link.href = url; link.download = 'tm7-rewards-' + this.today + '.csv'; link.click();
+        URL.revokeObjectURL(url);
+      },
+    })));
+
+    // ---------------------------------------------------------------- users
+    Alpine.data('vwUsers', component(() => ({
+      users: [], studios: [], filter: { search: '', role_type: '' }, form: null,
+      async init() { await this.run(() => this.load()); },
+      async load() {
+        const q = '?search=' + encodeURIComponent(this.filter.search) + '&role_type=' + encodeURIComponent(this.filter.role_type);
+        const d = await api('GET', 'admin/users' + q);
+        this.users = d.users; this.studios = d.studios;
+      },
+      studioName(id) { const s = this.studios.find((x) => x.id === id); return s ? s.name : '—'; },
+      add() { this.err = ''; this.msg = ''; this.form = { id: null, role_type: 'vw_advisor', first_name: '', last_name: '', email: '', phone: '', advisor_code: '', parent_studio_id: '', status: 'active' }; },
+      edit(u) { this.err = ''; this.msg = ''; this.form = { ...u, dob: u.dob || '', parent_studio_id: u.parent_studio_id || '', reason: '' }; window.scrollTo({ top: 0, behavior: 'smooth' }); },
+      save() {
+        return this.run(async () => {
+          const f = { ...this.form, parent_studio_id: this.form.parent_studio_id || 0 };
+          if (f.id) await api('PATCH', 'admin/users/' + f.id, f); else await api('POST', 'admin/users', f);
+          this.form = null;
+          await this.load();
+        }, 'Saved.');
+      },
+    })));
+
+    // ---------------------------------------------------------------- audit
+    Alpine.data('vwAudit', () => ({
+      items: [], total: 0, page: 1, perPage: 25, search: '', err: '',
+      async init() { await this.load(); },
+      async load() {
+        try {
+          const d = await api('GET', 'admin/audit?page=' + this.page + '&per_page=' + this.perPage + '&search=' + encodeURIComponent(this.search));
+          this.items = d.items; this.total = d.total; this.perPage = d.per_page;
+        } catch (e) { this.err = e.message; }
+      },
+      get pages() { return Math.max(1, Math.ceil(this.total / this.perPage)); },
+      go(p) { this.page = Math.min(this.pages, Math.max(1, p)); this.load(); },
+      doSearch() { this.page = 1; this.load(); },
+      pretty(v) { if (!v) return ''; try { return JSON.stringify(JSON.parse(v), null, 2); } catch (e) { return v; } },
+    }));
+  });
+})();
