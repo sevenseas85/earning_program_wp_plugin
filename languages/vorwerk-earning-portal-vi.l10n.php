@@ -145,7 +145,7 @@ return [
         'Contract signing date' => 'Ngày ký hợp đồng CTV',
         'Enroll date' => 'Ngày đăng ký "Earning program"',
         'Contract attachments' => 'Hợp đồng đính kèm',
-        'PDF, JPG or PNG · up to 5 files · 20 MB each' => 'PDF, JPG hoặc PNG · tối đa 5 tệp · mỗi tệp 20 MB',
+        'PDF, JPG or PNG · up to 5 files · 20 MB each' => 'PDF,JPG,PNG · tối đa 5 - Hợp đồng CTV & bản sao CCCD & biểu mẫu đăng ký "Earning program"',
         'Review' => 'Xem lại',
         'Check before submitting' => 'Kiểm tra trước khi gửi',
         'Only Vorwerk Admin can change this after you submit.' => 'Sau khi gửi, chỉ Vorwerk Admin mới có thể thay đổi.',

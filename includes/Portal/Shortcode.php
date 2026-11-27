@@ -10,7 +10,7 @@ use Vorwerk\Portal\Support\Util;
  * Page content is normal editable blocks; the plugin only supplies:
  *  - [vorwerk_login]  – the sign-in box (guests) or a notice (non-portal accounts)
  *  - [vorwerk_portal] / [vorwerk_dashboard] – the Earning dashboard (Studio Owners / Advisors)
- * Blocks with the CSS class "vw-guest-only" are hidden once a Studio Owner / Advisor is signed in.
+ * Blocks and menu items with the CSS class "vw-guest-only" are hidden once a portal user is signed in.
  */
 final class Shortcode
 {
@@ -24,6 +24,7 @@ final class Shortcode
         add_shortcode('vorwerk_login', [self::class, 'render_login']);
         add_action('template_redirect', [self::class, 'prepare_page']);
         add_filter('render_block', [self::class, 'hide_guest_blocks'], 10, 2);
+        add_filter('wp_nav_menu_objects', [self::class, 'hide_guest_menu_items']);
     }
 
     /** guest | portal (Admin, or active Studio Owner / Advisor) | foreign (any other signed-in account). */
@@ -72,6 +73,14 @@ final class Shortcode
             return '';
         }
         return $html;
+    }
+
+    public static function hide_guest_menu_items(array $items): array
+    {
+        if (self::state() !== 'portal') {
+            return $items;
+        }
+        return array_filter($items, static fn($item) => !in_array('vw-guest-only', (array) $item->classes, true));
     }
 
     /** True on a singular page whose content holds one of the portal shortcodes. */
