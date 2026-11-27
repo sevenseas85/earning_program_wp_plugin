@@ -30,7 +30,7 @@ defined('ABSPATH') || exit;
         <label>Email<input type="email" x-model="create.email" :disabled="!!create.advisor_id" required></label>
         <label>Phone<input type="text" x-model="create.phone" required></label>
         <label>Contract signing date<input type="date" x-model="create.contract_signed_date" :max="today" required></label>
-        <label>Enroll date<input type="date" x-model="create.enroll_date" required></label>
+        <label>Enroll date<input type="date" x-model="create.enroll_date" :max="today" required></label>
         <label>Contract files<input type="file" name="attachments" accept=".pdf,.jpg,.jpeg,.png" multiple required></label>
         <label>Override reason <small>(only if outside the rules)</small><input type="text" x-model="create.reason" maxlength="255"></label>
       </div>
@@ -44,7 +44,7 @@ defined('ABSPATH') || exit;
       <p class="description">Name, email, phone and date of birth are edited under Users &amp; Hierarchy.</p>
       <form @submit.prevent="save()">
         <div class="vw-grid">
-          <label>Enroll date<input type="date" x-model="edit.enroll_date" required></label>
+          <label>Enroll date<input type="date" x-model="edit.enroll_date" :max="edit.enroll_date_max" required></label>
           <label>Contract signing date<input type="date" x-model="edit.contract_signed_date" :max="today" required></label>
           <label>Welcome Package<select x-model="edit.welcome_package_status"><option value="pending">Pending</option><option value="sent">Sent</option></select></label>
           <label>Orientation<select x-model="edit.orientation_completed"><option value="0">Not completed</option><option value="1">Completed</option></select></label>

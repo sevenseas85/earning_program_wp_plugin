@@ -83,7 +83,7 @@
       },
       open(e) {
         this.create = null; this.msg = ''; this.err = '';
-        this.edit = { ...e, orientation_completed: String(e.orientation_completed), reason: '' };
+        this.edit = { ...e, orientation_completed: String(e.orientation_completed), reason: '', enroll_date_max: e.enroll_date > this.today ? e.enroll_date : this.today };
         window.scrollTo({ top: 0, behavior: 'smooth' });
       },
       save() {

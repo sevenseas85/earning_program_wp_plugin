@@ -203,7 +203,7 @@ defined('ABSPATH') || exit;
         </div>
         <div class="form-row">
           <label class="field"><?php esc_html_e('Contract signing date', 'vorwerk-earning-portal'); ?>*<input class="input" type="date" x-model="enroll.contract_signed_date" :max="today" required></label>
-          <label class="field"><?php esc_html_e('Enroll date', 'vorwerk-earning-portal'); ?>*<input class="input" type="date" x-model="enroll.enroll_date" required></label>
+          <label class="field"><?php esc_html_e('Enroll date', 'vorwerk-earning-portal'); ?>*<input class="input" type="date" x-model="enroll.enroll_date" :max="today" required></label>
         </div>
         <label class="field">
           <span><?php esc_html_e('Contract attachments', 'vorwerk-earning-portal'); ?>* <span class="field-hint"><?php esc_html_e('PDF, JPG or PNG · up to 5 files · 20 MB each', 'vorwerk-earning-portal'); ?></span></span>

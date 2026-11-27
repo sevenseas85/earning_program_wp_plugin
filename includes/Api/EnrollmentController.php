@@ -164,9 +164,9 @@ final class EnrollmentController extends BaseController
         if (!$d['contract_signed_date'] || $d['contract_signed_date'] > $today) {
             $errors[] = __('Contract signing date is required and cannot be in the future.', 'vorwerk-earning-portal');
         }
-        // Any valid date is accepted (decided 2026-11-26): no enrollment period, future dates allowed.
-        if (!$d['enroll_date']) {
-            $errors[] = __('Enroll date is required.', 'vorwerk-earning-portal');
+        // No enrollment period, but never a future date (decided 2026-11-27). Not overridable.
+        if (!$d['enroll_date'] || $d['enroll_date'] > $today) {
+            $errors[] = __('Enroll date is required and cannot be in the future.', 'vorwerk-earning-portal');
         }
         if ($campaign['status'] !== 'active') {
             $override[] = __('The campaign is not open for enrollment.', 'vorwerk-earning-portal');
@@ -303,8 +303,9 @@ final class EnrollmentController extends BaseController
         foreach (['enroll_date', 'contract_signed_date'] as $key) {
             if ($r->has_param($key)) {
                 $date = Util::date($r->get_param($key));
-                if (!$date || ($key === 'contract_signed_date' && $date > Util::today())) {
-                    $errors[] = str_replace('_', ' ', ucfirst($key)) . ($key === 'enroll_date' ? ' must be a valid date.' : ' must be a valid date, not in the future.');
+                // A saved future enroll date (from before the rule) may stay unchanged.
+                if (!$date || ($date > Util::today() && ($key === 'contract_signed_date' || $date !== $e[$key]))) {
+                    $errors[] = str_replace('_', ' ', ucfirst($key)) . ' must be a valid date, not in the future.';
                 } elseif ($date !== $e[$key]) {
                     $data[$key] = $date;
                 }
