@@ -56,8 +56,13 @@ final class Plugin
 
     private static function install(): void
     {
+        $from = get_option('vw_ep_db_version');
         Schema::install();
         Schema::seed();
+        Schema::backfill_delivery();
+        if ($from && version_compare($from, '2.3.0', '<')) {
+            Schema::set_welcome_cutoff();
+        }
         Roles::install();
         update_option('vw_ep_db_version', VW_EP_VERSION);
     }

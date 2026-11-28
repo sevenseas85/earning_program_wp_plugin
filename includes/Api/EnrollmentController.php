@@ -55,7 +55,7 @@ final class EnrollmentController extends BaseController
             'studio_name' => $studio['full_name'] ?? '',
             'advisor' => $p ? $this->public_profile($p) : null,
             'enroll_date' => $e['enroll_date'], 'contract_signed_date' => $e['contract_signed_date'], 'window_end_date' => $e['window_end_date'],
-            'orientation_completed' => $e['orientation_completed'], 'welcome_package_status' => $e['welcome_package_status'],
+            'orientation_completed' => $e['orientation_completed'], 'welcome_package_status' => RewardEngine::welcome_status($e, Repository::rules($e['campaign_id'], false)),
             'status' => $e['status'], 'units' => $units,
         ];
         if ($files) {
@@ -245,11 +245,14 @@ final class EnrollmentController extends BaseController
         }
         // Vietnamese (site language) even when an English-speaking Admin creates the enrollment.
         switch_to_locale(get_locale());
+        $eligible = RewardEngine::welcome_status(Repository::enrollment($enrollmentId), Repository::rules($campaign['id'], false)) !== 'not_eligible';
         wp_mail(
             get_option('admin_email'),
-            __('New Advisor enrollment: Welcome Package pending', 'vorwerk-earning-portal'),
+            $eligible ? __('New Advisor enrollment: Welcome Package pending', 'vorwerk-earning-portal') : __('New Advisor enrollment', 'vorwerk-earning-portal'),
             sprintf(
-                __("%1\$s was enrolled on %2\$s by studio %3\$s.\nWelcome Package status: pending.", 'vorwerk-earning-portal'),
+                $eligible
+                    ? __("%1\$s was enrolled on %2\$s by studio %3\$s.\nWelcome Package status: pending.", 'vorwerk-earning-portal')
+                    : __("%1\$s was enrolled on %2\$s by studio %3\$s.\nWelcome Package: not eligible.", 'vorwerk-earning-portal'),
                 self::full_name($d['first_name'], $d['last_name']), \Vorwerk\Portal\Support\Util::human_date($d['enroll_date']), $studio['full_name']
             ) . "\n\n" . admin_url('admin.php?page=vw-enrollments')
         );
@@ -321,6 +324,10 @@ final class EnrollmentController extends BaseController
             }
             $data['welcome_package_status'] = $status;
         }
+        if (($data['welcome_package_status'] ?? '') === 'sent' && $e['welcome_package_status'] !== 'sent'
+            && RewardEngine::welcome_status(array_merge($e, array_intersect_key($data, ['enroll_date' => 1])), Repository::rules($e['campaign_id'], false)) === 'not_eligible') {
+            $errors[] = 'This enroll date is not eligible for the Welcome Package.';
+        }
         if ($errors) {
             return $this->invalid($errors);
         }
@@ -331,6 +338,9 @@ final class EnrollmentController extends BaseController
             Repository::update('campaign_enrollments', $data + ['updated_at' => Util::now()], ['id' => $e['id']]);
             Audit::log('enrollment.update', 'vw_campaign_enrollments', $e['id'], array_intersect_key($e, $data), $data, null, $reason);
             (new RewardEngine())->sync_advisor($e['campaign_id'], $e['advisor_id']);
+            if (isset($data['welcome_package_status']) && $data['welcome_package_status'] !== $e['welcome_package_status']) {
+                Repository::sync_welcome_delivery($e['campaign_id'], $e['advisor_id'], $data['welcome_package_status'] === 'sent');
+            }
         }
         return rest_ensure_response($this->present(Repository::enrollment($e['id']), true));
     }

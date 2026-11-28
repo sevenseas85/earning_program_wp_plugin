@@ -155,6 +155,8 @@ final class Schema
   status enum('earned','cancelled') NOT NULL DEFAULT 'earned',
   earned_at {$ts},
   updated_by bigint(20) unsigned DEFAULT NULL,
+  delivered_at date DEFAULT NULL,
+  delivery_note varchar(255) DEFAULT NULL,
   PRIMARY KEY  (id),
   UNIQUE KEY idx_one_award (campaign_id,rule_id,recipient_profile_id),
   KEY idx_studio_status (studio_id,status)",
@@ -177,6 +179,27 @@ final class Schema
         foreach ($tables as $name => $body) {
             dbDelta('CREATE TABLE ' . self::table($name) . " (\n{$body}\n) {$opts};");
         }
+    }
+
+    /** Welcome Packages marked "sent" before delivery was tracked on the award (idempotent). */
+    public static function backfill_delivery(): void
+    {
+        global $wpdb;
+        $wpdb->query($wpdb->prepare(
+            'UPDATE ' . self::table('reward_awards') . ' a
+             JOIN ' . self::table('matrix_rules') . ' r ON r.id = a.rule_id
+             JOIN ' . self::table('campaign_enrollments') . " e ON e.campaign_id = a.campaign_id AND e.advisor_id = a.recipient_profile_id
+             SET a.delivered_at = DATE(e.updated_at), a.delivery_note = %s
+             WHERE r.metric_basis = 'enrollment' AND e.welcome_package_status = 'sent' AND a.status = 'earned' AND a.delivered_at IS NULL",
+            'From Welcome Package status'
+        ));
+    }
+
+    /** 2.3.0: no Welcome Package for Advisors enrolled after December 2026 (Admin can change it under Campaign). */
+    public static function set_welcome_cutoff(): void
+    {
+        global $wpdb;
+        $wpdb->query('UPDATE ' . self::table('matrix_rules') . " SET fixed_window_end = '2026-12-31' WHERE metric_basis = 'enrollment' AND fixed_window_end IS NULL");
     }
 
     /** Seed the campaign and its rules once (idempotent). */
@@ -212,7 +235,7 @@ final class Schema
             'max_awards_per_recipient' => 1, 'created_at' => $now, 'updated_at' => $now,
         ];
         $seed = [
-            ['Bộ quà chào mừng', 'advisor', 'enrollment', 0, 0, null, null, null, 'milestone_gift', 'Tạp dề + túi gấp', 'vvn', 200000, null, 1, 10],
+            ['Bộ quà chào mừng', 'advisor', 'enrollment', 0, 0, null, null, '2026-12-31', 'milestone_gift', 'Tạp dề + túi gấp', 'vvn', 200000, null, 1, 10],
             ['Bán 6 TM7 trong 90 ngày: đủ điều kiện nhận 1 TM7', 'advisor', 'personal_units', 6, 0, 90, null, null, 'tm7_device', '1 Thermomix TM7', 'studio_owner', 1, 29700000, 1, 20],
             ['2 Tư vấn viên, mỗi người bán ít nhất 1 TM7 trong tháng 12', 'studio_owner', 'active_advisors_count', 2, 1, 90, '2026-12-01', '2026-12-31', 'voucher_vnd', 'Phiếu quà tặng 2.500.000 VND', 'vvn', 2500000, null, 1, 10],
             ['Bán 1 máy trong 60 ngày', 'advisor', 'personal_units', 1, 0, 60, null, null, 'milestone_gift', 'Vinh danh + ly giữ nhiệt', 'vvn', 200000, null, 0, 30],

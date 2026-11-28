@@ -90,7 +90,9 @@
         return this.run(async () => {
           const e = this.edit;
           await api('PATCH', 'enrollments/' + e.id, {
-            enroll_date: e.enroll_date, contract_signed_date: e.contract_signed_date, welcome_package_status: e.welcome_package_status,
+            enroll_date: e.enroll_date, contract_signed_date: e.contract_signed_date,
+            // "Not eligible" is computed, not a value to save.
+            welcome_package_status: e.welcome_package_status === 'not_eligible' ? undefined : e.welcome_package_status,
             orientation_completed: Number(e.orientation_completed), reason: e.reason,
           });
           this.edit = null;
@@ -159,11 +161,37 @@
 
     // ------------------------------------------------------------- rewards
     Alpine.data('vwRewards', component(() => ({
-      rows: [], status: '',
+      rows: [], status: '', delivery: '', edit: null,
       async init() { await this.run(() => this.load()); },
+      get shown() {
+        // "Not delivered" means still owed, so cancelled awards are left out.
+        if (this.delivery === 'delivered') return this.rows.filter((a) => a.delivered_at);
+        if (this.delivery === 'pending') return this.rows.filter((a) => !a.delivered_at && a.status === 'earned');
+        return this.rows;
+      },
+      get counts() {
+        const earned = this.rows.filter((a) => a.status === 'earned');
+        const done = earned.filter((a) => a.delivered_at).length;
+        return { done, pending: earned.length - done };
+      },
+      mark(a) {
+        this.msg = ''; this.err = '';
+        this.edit = { id: a.id, name: a.recipient_name, item: a.item, was: a.delivered_at, delivered_at: a.delivered_at || this.today, note: a.delivery_note, reason: '' };
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      },
+      saveDelivery(undo = false) {
+        const e = this.edit;
+        if (undo && !e.reason.trim()) { this.err = 'Give a reason to undo this delivery.'; return; }
+        return this.run(async () => {
+          await api('PATCH', 'reward-awards/' + e.id + '/delivery', { delivered_at: undo ? '' : e.delivered_at, note: e.note, reason: e.reason });
+          this.edit = null;
+          await this.load();
+        }, undo ? 'Delivery undone.' : 'Delivery saved.');
+      },
       async load() { this.rows = await api('GET', 'reward-awards?status=' + this.status); },
       cancel(a) {
-        const reason = prompt('Cancel this award for ' + a.recipient_name + '? It will not be restored automatically. Give a reason:');
+        const sent = a.delivered_at ? 'It was already delivered on ' + a.delivered_at + '. ' : '';
+        const reason = prompt('Cancel this award for ' + a.recipient_name + '? ' + sent + 'It will not be restored automatically. Give a reason:');
         if (!reason) return;
         return this.run(async () => {
           await api('PATCH', 'reward-awards/' + a.id, { status: 'cancelled', reason });
@@ -171,10 +199,10 @@
         }, 'Award cancelled.');
       },
       exportCsv() {
-        const head = ['earned_at', 'recipient_name', 'recipient_code', 'email', 'studio_name', 'item', 'amount_vnd', 'funded_by', 'status'];
+        const head = ['earned_at', 'recipient_name', 'recipient_code', 'email', 'studio_name', 'item', 'amount_vnd', 'funded_by', 'status', 'delivered_at', 'delivery_note'];
         // A leading =, +, - or @ would run as a formula in a spreadsheet.
         const esc = (v) => { const s = String(v ?? ''); return '"' + (/^[=+\-@\t\r]/.test(s) ? "'" + s : s).replace(/"/g, '""') + '"'; };
-        const lines = [head.join(',')].concat(this.rows.map((a) => head.map((k) => esc(a[k])).join(',')));
+        const lines = [head.join(',')].concat(this.shown.map((a) => head.map((k) => esc(a[k])).join(',')));
         const url = URL.createObjectURL(new Blob(['﻿' + lines.join('\n')], { type: 'text/csv;charset=utf-8' }));
         const link = document.createElement('a');
         link.href = url; link.download = 'tm7-rewards-' + this.today + '.csv'; link.click();

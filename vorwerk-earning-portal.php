@@ -2,7 +2,7 @@
 /**
  * Plugin Name:       Vorwerk Earning Portal
  * Description:       Studio Owner / Advisor December Earning Program (TM7): enrollment, serial-number sales, rewards, email-OTP login.
- * Version:           2.1.0
+ * Version:           2.3.0
  * Requires PHP:      8.1
  * Requires at least: 6.0
  * Text Domain:       vorwerk-earning-portal
@@ -11,7 +11,7 @@
 
 defined('ABSPATH') || exit;
 
-define('VW_EP_VERSION', '2.1.0');
+define('VW_EP_VERSION', '2.3.0');
 define('VW_EP_FILE', __FILE__);
 define('VW_EP_DIR', plugin_dir_path(__FILE__));
 define('VW_EP_URL', plugin_dir_url(__FILE__));

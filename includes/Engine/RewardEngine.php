@@ -32,6 +32,26 @@ final class RewardEngine
         return $out;
     }
 
+    /** The enrollment rule (Welcome Package) may limit which enroll dates earn it. */
+    public static function enroll_date_eligible(array $rule, string $date): bool
+    {
+        return (empty($rule['fixed_window_start']) || $date >= $rule['fixed_window_start'])
+            && (empty($rule['fixed_window_end']) || $date <= $rule['fixed_window_end']);
+    }
+
+    /** What to show for the Welcome Package: pending, sent or not_eligible. One already sent stays sent. */
+    public static function welcome_status(array $enrollment, array $rules): string
+    {
+        if ($enrollment['welcome_package_status'] !== 'sent') {
+            foreach ($rules as $r) {
+                if ($r['metric_basis'] === 'enrollment' && !self::enroll_date_eligible($r, $enrollment['enroll_date'])) {
+                    return 'not_eligible';
+                }
+            }
+        }
+        return $enrollment['welcome_package_status'];
+    }
+
     /** @return array[] one line per active advisor rule */
     public static function evaluate_advisor(?array $enrollment, array $sales, array $rules, string $today): array
     {
@@ -50,8 +70,9 @@ final class RewardEngine
             if ($enrollment) {
                 $end = $enrollment['window_end_date'];
                 if ($r['metric_basis'] === 'enrollment') {
-                    $line['progress']    = 1;
-                    $line['achieved_on'] = $enrollment['enroll_date'];
+                    $eligible            = self::enroll_date_eligible($r, $enrollment['enroll_date']);
+                    $line['progress']    = (int) $eligible;
+                    $line['achieved_on'] = $eligible ? $enrollment['enroll_date'] : null;
                 } elseif ($r['metric_basis'] === 'orientation_completed') {
                     $line['progress']    = (int) $enrollment['orientation_completed'];
                     $line['achieved_on'] = $line['progress'] ? $enrollment['enroll_date'] : null;
@@ -69,6 +90,8 @@ final class RewardEngine
                 $line['achieved']  = $line['remaining'] === 0;
                 if ($line['achieved']) {
                     $line['status'] = 'achieved';
+                } elseif ($r['metric_basis'] === 'enrollment') {
+                    $line['status'] = 'not_eligible';
                 } elseif ($today <= $end) {
                     $line['status']    = 'in_progress';
                     $line['days_left'] = Util::days_between($today, $end);

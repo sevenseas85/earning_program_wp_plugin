@@ -6,7 +6,7 @@ use Vorwerk\Portal\Data\Repository;
 use Vorwerk\Portal\Engine\RewardEngine;
 use Vorwerk\Portal\Support\Util;
 
-/** Session info, dashboards and reward awards. Awards are only ever written by the engine or cancelled by Admin. */
+/** Session info, dashboards and reward awards. The engine writes awards; Admin cancels them and records delivery. */
 final class DashboardController extends BaseController
 {
     public function register(): void
@@ -15,6 +15,7 @@ final class DashboardController extends BaseController
         $this->route('/dashboard', 'GET', [$this, 'dashboard'], [$this, 'can_view_subject']);
         $this->route('/reward-awards', 'GET', [$this, 'awards'], [$this, 'can_manage']);
         $this->route('/reward-awards/(?P<id>\d+)', 'PATCH', [$this, 'cancel'], [$this, 'can_manage']);
+        $this->route('/reward-awards/(?P<id>\d+)/delivery', 'PATCH', [$this, 'delivery'], [$this, 'can_manage']);
     }
 
     public function can_view_subject(\WP_REST_Request $r)
@@ -109,7 +110,7 @@ final class DashboardController extends BaseController
                 'advisor'    => $this->public_profile($subject),
                 'enrollment' => $e ? [
                     'enroll_date' => $e['enroll_date'], 'window_end_date' => $e['window_end_date'], 'status' => $e['status'],
-                    'welcome_package_status' => $e['welcome_package_status'], 'orientation_completed' => $e['orientation_completed'],
+                    'welcome_package_status' => RewardEngine::welcome_status($e, Repository::rules($campaign['id'], false)), 'orientation_completed' => $e['orientation_completed'],
                     'days_left' => max(0, Util::days_between($today, $e['window_end_date'])),
                 ] : null,
                 'rules' => $engine->advisor_lines($campaign['id'], $subject['id']),
@@ -145,6 +146,7 @@ final class DashboardController extends BaseController
         }
         $rows  = [];
         $units = 0;
+        $rules = Repository::rules($campaign['id'], false);
         foreach (Repository::advisors_of($studio['id']) as $a) {
             $e     = $enrollments[$a['id']] ?? null;
             $count = count(RewardEngine::counted_sales($e, $sales[$a['id']] ?? []));
@@ -153,7 +155,7 @@ final class DashboardController extends BaseController
                 'id' => $a['id'], 'name' => $a['full_name'], 'code' => $a['advisor_code'], 'active' => $a['status'] === 'active',
                 'enrolled' => (bool) $e, 'enroll_date' => $e['enroll_date'] ?? null, 'window_end_date' => $e['window_end_date'] ?? null,
                 'days_left' => $e ? max(0, Util::days_between($today, $e['window_end_date'])) : null,
-                'status' => $e['status'] ?? null, 'welcome_package_status' => $e['welcome_package_status'] ?? null,
+                'status' => $e['status'] ?? null, 'welcome_package_status' => $e ? RewardEngine::welcome_status($e, $rules) : null,
                 'units' => $count, 'qualified' => isset($tm7[$a['id']]),
             ];
         }
@@ -179,7 +181,61 @@ final class DashboardController extends BaseController
         }
         $status = (string) $r->get_param('status');
         $status = in_array($status, ['earned', 'cancelled'], true) ? $status : null;
-        return rest_ensure_response(array_map([$this, 'award_public'], Repository::awards($campaign['id'], null, null, $status)));
+        // Delivery is Admin only, so it stays out of award_public(), which the portal dashboard shares.
+        return rest_ensure_response(array_map(fn($a) => $this->award_public($a) + [
+            'delivered_at' => $a['delivered_at'], 'delivery_note' => (string) $a['delivery_note'],
+        ], Repository::awards($campaign['id'], null, null, $status)));
+    }
+
+    /** Record, correct or (empty delivered_at) undo the delivery of an earned award. */
+    public function delivery(\WP_REST_Request $r)
+    {
+        $a = Repository::award((int) $r['id']);
+        if (!$a) {
+            return $this->error('vw_not_found', 'Award not found.', 404);
+        }
+        $raw    = trim((string) $r->get_param('delivered_at'));
+        $date   = $raw === '' ? null : Util::date($raw);
+        $note   = $date ? mb_substr(sanitize_text_field((string) $r->get_param('note')), 0, 255) : '';
+        $note   = $note !== '' ? $note : null;
+        $reason = $this->reason($r);
+        $errors = [];
+        if ($a['status'] !== 'earned') {
+            $errors[] = 'Only an earned award can be marked.';
+        }
+        if ($raw !== '' && (!$date || $date > Util::today())) {
+            $errors[] = 'Delivery date must be a valid date, not in the future.';
+        }
+        if ($raw === '' && $a['delivered_at'] === null) {
+            $errors[] = 'This award is not marked as delivered.';
+        }
+        if ($a['delivered_at'] !== null && $reason === '') {
+            $errors[] = 'A reason is required to change a recorded delivery.';
+        }
+        if ($errors) {
+            return $this->invalid($errors);
+        }
+        $data = ['delivered_at' => $date, 'delivery_note' => $note];
+        $old  = ['delivered_at' => $a['delivered_at'], 'delivery_note' => $a['delivery_note']];
+        if ($data === $old) {
+            return rest_ensure_response(['ok' => true]);
+        }
+        if (!Repository::update('reward_awards', $data, ['id' => $a['id']])) {
+            return $this->error('vw_db', 'The delivery could not be saved.', 500);
+        }
+        Audit::log('award.delivery', 'vw_reward_awards', $a['id'], $old, $data, null, $reason);
+
+        $rule = Repository::rule($a['rule_id']);
+        if ($rule && $rule['metric_basis'] === 'enrollment') {
+            $e      = Repository::enrollment_for($a['campaign_id'], $a['recipient_profile_id']);
+            $status = $date ? 'sent' : 'pending';
+            if ($e && $e['welcome_package_status'] !== $status) {
+                Repository::update('campaign_enrollments', ['welcome_package_status' => $status, 'updated_at' => Util::now()], ['id' => $e['id']]);
+                Audit::log('enrollment.update', 'vw_campaign_enrollments', $e['id'],
+                    ['welcome_package_status' => $e['welcome_package_status']], ['welcome_package_status' => $status], null, 'Reward delivery changed.');
+            }
+        }
+        return rest_ensure_response(['ok' => true]);
     }
 
     public function cancel(\WP_REST_Request $r)

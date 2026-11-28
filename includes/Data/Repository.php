@@ -238,13 +238,26 @@ final class Repository
         return self::row('SELECT * FROM ' . self::t('reward_awards') . ' WHERE id = %d', [$id]);
     }
 
+    /** Keeps the Welcome Package reward in step with the enrollment's pending / sent status. */
+    public static function sync_welcome_delivery(int $campaignId, int $advisorId, bool $sent): void
+    {
+        foreach (self::awards($campaignId, null, $advisorId, 'earned') as $a) {
+            if ($a['metric_basis'] !== 'enrollment' || $sent === ($a['delivered_at'] !== null)) {
+                continue;
+            }
+            $data = ['delivered_at' => $sent ? \Vorwerk\Portal\Support\Util::today() : null, 'delivery_note' => null];
+            self::update('reward_awards', $data, ['id' => $a['id']]);
+            Audit::log('award.delivery', 'vw_reward_awards', $a['id'], ['delivered_at' => $a['delivered_at']], $data, null, 'Welcome Package status changed.');
+        }
+    }
+
     public static function awards(int $campaignId, ?int $studioId = null, ?int $recipientId = null, ?string $status = null): array
     {
         [$where, $args] = self::where([
             'a.campaign_id' => $campaignId, 'a.studio_id' => $studioId, 'a.recipient_profile_id' => $recipientId, 'a.status' => $status,
         ]);
         return self::rows(
-            'SELECT a.*, r.rule_label, p.full_name AS recipient_name, p.advisor_code, p.email, p.role_type, s.full_name AS studio_name
+            'SELECT a.*, r.rule_label, r.metric_basis, p.full_name AS recipient_name, p.advisor_code, p.email, p.role_type, s.full_name AS studio_name
              FROM ' . self::t('reward_awards') . ' a
              JOIN ' . self::t('matrix_rules') . ' r ON r.id = a.rule_id
              JOIN ' . self::t('profiles') . ' p ON p.id = a.recipient_profile_id

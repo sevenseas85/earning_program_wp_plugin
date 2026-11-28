@@ -46,7 +46,8 @@ defined('ABSPATH') || exit;
         <div class="vw-grid">
           <label>Enroll date<input type="date" x-model="edit.enroll_date" :max="edit.enroll_date_max" required></label>
           <label>Contract signing date<input type="date" x-model="edit.contract_signed_date" :max="today" required></label>
-          <label>Welcome Package<select x-model="edit.welcome_package_status"><option value="pending">Pending</option><option value="sent">Sent</option></select></label>
+          <label x-show="edit.welcome_package_status==='not_eligible'">Welcome Package<input type="text" value="Not eligible" disabled></label>
+          <label x-show="edit.welcome_package_status!=='not_eligible'">Welcome Package<select x-model="edit.welcome_package_status"><option value="pending">Pending</option><option value="sent">Sent</option></select></label>
           <label>Orientation<select x-model="edit.orientation_completed"><option value="0">Not completed</option><option value="1">Completed</option></select></label>
           <label>Reason for this change<input type="text" x-model="edit.reason" maxlength="255" required></label>
         </div>
@@ -75,7 +76,7 @@ defined('ABSPATH') || exit;
           <tr>
             <td><span x-text="e.advisor.name"></span> <small x-text="e.advisor.advisor_code"></small></td>
             <td x-text="e.studio_name"></td><td x-text="e.enroll_date"></td><td x-text="e.window_end_date"></td>
-            <td x-text="e.units"></td><td x-text="e.welcome_package_status"></td>
+            <td x-text="e.units"></td><td x-text="e.welcome_package_status.replace('_', ' ')"></td>
             <td><span class="vw-badge" :class="e.status" x-text="e.status"></span></td>
             <td x-text="(e.attachments || []).length"></td>
             <td><a href="#" @click.prevent="open(e)">Open</a></td>

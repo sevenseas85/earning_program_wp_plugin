@@ -35,6 +35,7 @@ final class Strings
             'sales_saved'      => __('%s TM7 sale(s) saved.', 'vorwerk-earning-portal'),
             'package_pending'  => __('Pending', 'vorwerk-earning-portal'),
             'package_sent'     => __('Sent', 'vorwerk-earning-portal'),
+            'package_not_eligible' => __('Not eligible', 'vorwerk-earning-portal'),
             'not_counted'      => __('not counted', 'vorwerk-earning-portal'),
             'vorwerk_admin'    => __('Vorwerk Admin', 'vorwerk-earning-portal'),
             'my_overview'      => __('My Studio Overview', 'vorwerk-earning-portal'),
@@ -46,6 +47,7 @@ final class Strings
             'st_voided'        => __('voided', 'vorwerk-earning-portal'),
             'st_pending'       => __('pending', 'vorwerk-earning-portal'),
             'st_sent'          => __('sent', 'vorwerk-earning-portal'),
+            'st_not_eligible'  => __('not eligible', 'vorwerk-earning-portal'),
             'st_not_enrolled'  => __('not enrolled', 'vorwerk-earning-portal'),
             'st_in_progress'   => __('in progress', 'vorwerk-earning-portal'),
         ];
