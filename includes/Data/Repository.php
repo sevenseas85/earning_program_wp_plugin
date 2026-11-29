@@ -10,7 +10,7 @@ final class Repository
         'id', 'wp_user_id', 'parent_studio_id', 'campaign_id', 'advisor_id', 'studio_id', 'enrollment_id', 'rule_id',
         'recipient_profile_id', 'orientation_completed', 'submitted_by', 'created_by', 'updated_by', 'uploaded_by',
         'file_size', 'qualifier_min_units', 'min_units', 'max_units', 'window_days', 'max_awards_per_recipient',
-        'priority_order', 'is_active',
+        'priority_order', 'is_active', 'welcome_excluded', 'enroll_period_strict',
     ];
 
     public static function t(string $name): string
@@ -169,9 +169,39 @@ final class Repository
         return self::row('SELECT * FROM ' . self::t('campaigns') . ' WHERE id = %d', [$id]);
     }
 
-    public static function current_campaign(): ?array
+    public static function campaigns(): array
     {
-        return self::row('SELECT * FROM ' . self::t('campaigns') . ' WHERE campaign_code = %s', [Schema::CAMPAIGN_CODE]);
+        return self::rows('SELECT * FROM ' . self::t('campaigns') . ' ORDER BY start_date, id');
+    }
+
+    /** Programs people can see and work in (not draft, not archived). */
+    public static function open_campaigns(): array
+    {
+        return array_values(array_filter(self::campaigns(), static fn($c) => !in_array($c['status'], ['draft', 'archived'], true)));
+    }
+
+    /** The open program that started most recently; before any has started, the first one. */
+    public static function default_campaign(): ?array
+    {
+        $open    = self::open_campaigns();
+        $started = array_filter($open, static fn($c) => $c['start_date'] <= \Vorwerk\Portal\Support\Util::now());
+        return ($started ? end($started) : ($open[0] ?? self::campaigns()[0] ?? null)) ?: null;
+    }
+
+    /** True once a program has enrollments, sales or awards: its rules are then referenced and must not be replaced. */
+    public static function campaign_in_use(int $campaignId): bool
+    {
+        foreach (['campaign_enrollments', 'sales_ledger', 'reward_awards'] as $table) {
+            if (self::row('SELECT id FROM ' . self::t($table) . ' WHERE campaign_id = %d LIMIT 1', [$campaignId])) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    public static function campaign_by_code(string $code): ?array
+    {
+        return self::row('SELECT * FROM ' . self::t('campaigns') . ' WHERE campaign_code = %s', [$code]);
     }
 
     public static function rules(int $campaignId, bool $onlyActive = true): array
@@ -201,6 +231,50 @@ final class Repository
     {
         [$where, $args] = self::where(['campaign_id' => $campaignId, 'studio_id' => $studioId, 'advisor_id' => $advisorId]);
         return self::rows('SELECT * FROM ' . self::t('campaign_enrollments') . " WHERE {$where} ORDER BY enroll_date DESC, id DESC", $args);
+    }
+
+    /** The one enrollment, in any program, that has not been set inactive. */
+    public static function live_enrollment(int $advisorId, int $exceptId = 0): ?array
+    {
+        return self::row('SELECT * FROM ' . self::t('campaign_enrollments') . " WHERE advisor_id = %d AND status <> 'inactive' AND id <> %d ORDER BY id DESC LIMIT 1", [$advisorId, $exceptId]);
+    }
+
+    /** Live enrollments across all open programs. */
+    public static function live_enrollments(?int $studioId = null): array
+    {
+        $ids = array_column(self::open_campaigns(), 'id');
+        if (!$ids) {
+            return [];
+        }
+        $where = "status <> 'inactive' AND campaign_id IN (" . implode(',', array_map('intval', $ids)) . ')';
+        if ($studioId !== null) {
+            $where .= ' AND studio_id = ' . (int) $studioId;
+        }
+        return self::rows('SELECT * FROM ' . self::t('campaign_enrollments') . " WHERE {$where} ORDER BY enroll_date DESC, id DESC");
+    }
+
+    public static function enrollments_of(int $advisorId): array
+    {
+        return self::rows('SELECT * FROM ' . self::t('campaign_enrollments') . ' WHERE advisor_id = %d ORDER BY id', [$advisorId]);
+    }
+
+    /** Has this Advisor ever been handed a welcome gift, in any program? */
+    public static function welcome_delivered(int $advisorId): bool
+    {
+        return (bool) self::row(
+            'SELECT id FROM ' . self::t('campaign_enrollments') . " WHERE advisor_id = %d AND welcome_package_status = 'sent' LIMIT 1",
+            [$advisorId]
+        ) || (bool) self::row(
+            'SELECT a.id FROM ' . self::t('reward_awards') . ' a JOIN ' . self::t('matrix_rules') . " r ON r.id = a.rule_id
+             WHERE a.recipient_profile_id = %d AND r.metric_basis = 'enrollment' AND a.delivered_at IS NOT NULL LIMIT 1",
+            [$advisorId]
+        );
+    }
+
+    /** Locks the profile row until commit, so one Advisor cannot be enrolled twice at the same moment. */
+    public static function lock_profile(int $id): void
+    {
+        self::row('SELECT id FROM ' . self::t('profiles') . ' WHERE id = %d FOR UPDATE', [$id]);
     }
 
     public static function attachments(int $enrollmentId): array

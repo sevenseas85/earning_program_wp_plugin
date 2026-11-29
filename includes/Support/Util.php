@@ -15,7 +15,7 @@ final class Util
     }
 
     /** Strict "YYYY-MM-DD" or null. */
-    public static function date(mixed $value): ?string
+    public static function date($value): ?string
     {
         $value = trim((string) $value);
         if (!preg_match('/^(\d{4})-(\d{2})-(\d{2})$/', $value, $m) || !checkdate((int) $m[2], (int) $m[3], (int) $m[1])) {

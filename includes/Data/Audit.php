@@ -5,7 +5,7 @@ use Vorwerk\Portal\Support\Util;
 
 final class Audit
 {
-    public static function log(string $action, string $table, int $recordId, mixed $old = null, mixed $new = null, ?int $userId = null, ?string $reason = null): void
+    public static function log(string $action, string $table, int $recordId, $old = null, $new = null, ?int $userId = null, ?string $reason = null): void
     {
         global $wpdb;
         $wpdb->insert(Repository::t('audit_logs'), [

@@ -16,9 +16,9 @@ defined('ABSPATH') || exit;
           <span x-text="me && me.name"></span> · <span x-text="t('vorwerk_admin')"></span> ·
           <a :href="cfg.adminUrl"><?php esc_html_e('Go to WordPress admin', 'vorwerk-earning-portal'); ?></a>
         </p>
-        <p class="muted" x-show="me && me.campaign">
-          <span x-text="me && me.campaign && me.campaign.name"></span> ·
-          <span x-text="me && me.campaign && (d(me.campaign.start_date) + ' → ' + d(me.campaign.end_date))"></span>
+        <p class="muted" x-show="campaign">
+          <span x-text="campaign && campaign.name"></span> ·
+          <span x-text="campaign && (d(campaign.start_date) + ' → ' + d(campaign.end_date))"></span>
         </p>
       </div>
       <button type="button" class="button-primary" @click="logout"><?php esc_html_e('Sign out', 'vorwerk-earning-portal'); ?></button>
@@ -45,6 +45,14 @@ defined('ABSPATH') || exit;
       <button type="button" class="tab" :class="tab==='records' && 'tab-on'" @click="openTab('records')"><?php esc_html_e('Records', 'vorwerk-earning-portal'); ?></button>
     </div>
 
+    <div class="controls" x-show="campaigns.length > 1 && (tab==='dashboard' || tab==='records')">
+      <label class="field"><?php esc_html_e('Program', 'vorwerk-earning-portal'); ?>
+        <select class="input" x-model="campaignId" @change="changeProgram()" :disabled="busy">
+          <template x-for="c in campaigns" :key="c.id"><option :value="String(c.id)" :selected="String(c.id)===campaignId" x-text="c.name"></option></template>
+        </select>
+      </label>
+    </div>
+
     <div class="controls" x-show="canWrite && tab==='dashboard'">
       <label class="field"><?php esc_html_e('View as', 'vorwerk-earning-portal'); ?>
         <select class="input" x-model="viewerId" @change="loadDashboard()">
@@ -64,6 +72,7 @@ defined('ABSPATH') || exit;
 
         <template x-if="dash.enrollment">
           <div class="stack">
+            <p class="notice" x-show="dash.enrollment.status==='inactive'"><?php esc_html_e('This enrollment is inactive. Nothing new can be earned in it.', 'vorwerk-earning-portal'); ?></p>
             <div class="kpis">
               <div class="kpi"><p class="kpi-label"><?php esc_html_e('TM7 sold in window', 'vorwerk-earning-portal'); ?></p><p class="kpi-value kpi-brand" x-text="dash.units"></p></div>
               <div class="kpi"><p class="kpi-label"><?php esc_html_e('Days left', 'vorwerk-earning-portal'); ?></p><p class="kpi-value" x-text="dash.enrollment.days_left"></p></div>
@@ -138,8 +147,8 @@ defined('ABSPATH') || exit;
             <p x-text="v.label"></p>
             <div class="bar"><div class="bar-fill" :style="'width:' + Math.min(100, Math.floor(v.qualified * 100 / v.needed)) + '%'"></div></div>
             <p class="muted">
-              <span x-text="t('voucher_count', v.qualified, d(v.window_start), d(v.window_end))"></span>
-              <span x-show="v.days_left !== null && !hasVoucher(v)" x-text="' · ' + t('first_month_left', v.days_left)"></span>
+              <span x-text="v.window_start && v.window_end ? t('voucher_count', v.qualified, d(v.window_start), d(v.window_end)) : t('voucher_count_any', v.qualified)"></span>
+              <span x-show="v.days_left !== null && !hasVoucher(v)" x-text="' · ' + t('qualify_days_left', v.days_left)"></span>
             </p>
             <p class="muted" x-show="v.qualified_advisors.length" x-text="t('counting', v.qualified_advisors.map(a => a.name).join(', '))"></p>
           </div>
@@ -193,17 +202,30 @@ defined('ABSPATH') || exit;
         <h3><?php esc_html_e('Enroll an Advisor', 'vorwerk-earning-portal'); ?></h3>
         <p class="muted" x-text="t('no_edit_after_submit')"></p>
         <div class="form-row">
-          <label class="field"><?php esc_html_e('Last name', 'vorwerk-earning-portal'); ?>*<input class="input" type="text" x-model="enroll.last_name" maxlength="80" required></label>
-          <label class="field"><?php esc_html_e('First name', 'vorwerk-earning-portal'); ?>*<input class="input" type="text" x-model="enroll.first_name" maxlength="80" required></label>
+          <label class="field"><?php esc_html_e('Program', 'vorwerk-earning-portal'); ?>*
+            <select class="input" x-model="enroll.campaign_id" @change="loadAvailable()" required>
+              <template x-for="c in campaigns" :key="c.id"><option :value="String(c.id)" :selected="String(c.id)===enroll.campaign_id" x-text="c.name"></option></template>
+            </select>
+          </label>
+          <label class="field" x-show="available.length"><?php esc_html_e('Returning Advisor', 'vorwerk-earning-portal'); ?>
+            <select class="input" :value="enroll.advisor_id" @change="pickAdvisor($event.target.value)">
+              <option value="">— <?php esc_html_e('new Advisor', 'vorwerk-earning-portal'); ?> —</option>
+              <template x-for="a in available" :key="a.id"><option :value="a.id" x-text="a.name + ' · ' + a.advisor_code"></option></template>
+            </select>
+          </label>
         </div>
         <div class="form-row">
-          <label class="field"><?php esc_html_e('Date of birth', 'vorwerk-earning-portal'); ?>*<input class="input" type="date" x-model="enroll.dob" :max="today" required></label>
-          <label class="field"><?php esc_html_e('Email', 'vorwerk-earning-portal'); ?>*<input class="input" type="email" x-model="enroll.email" required></label>
-          <label class="field"><?php esc_html_e('Phone', 'vorwerk-earning-portal'); ?>*<input class="input" type="tel" x-model="enroll.phone" maxlength="20" placeholder="0912345678" required></label>
+          <label class="field"><?php esc_html_e('Last name', 'vorwerk-earning-portal'); ?>*<input class="input" type="text" x-model="enroll.last_name" maxlength="80" :readonly="locked('last_name')" required></label>
+          <label class="field"><?php esc_html_e('First name', 'vorwerk-earning-portal'); ?>*<input class="input" type="text" x-model="enroll.first_name" maxlength="80" :readonly="locked('first_name')" required></label>
+        </div>
+        <div class="form-row">
+          <label class="field"><?php esc_html_e('Date of birth', 'vorwerk-earning-portal'); ?>*<input class="input" type="date" x-model="enroll.dob" :max="today" :readonly="locked('dob')" required></label>
+          <label class="field"><?php esc_html_e('Email', 'vorwerk-earning-portal'); ?>*<input class="input" type="email" x-model="enroll.email" :readonly="locked('email')" required></label>
+          <label class="field"><?php esc_html_e('Phone', 'vorwerk-earning-portal'); ?>*<input class="input" type="tel" x-model="enroll.phone" maxlength="20" placeholder="0912345678" :readonly="locked('phone')" required></label>
         </div>
         <div class="form-row">
           <label class="field"><?php esc_html_e('Contract signing date', 'vorwerk-earning-portal'); ?>*<input class="input" type="date" x-model="enroll.contract_signed_date" :max="today" required></label>
-          <label class="field"><?php esc_html_e('Enroll date', 'vorwerk-earning-portal'); ?>*<input class="input" type="date" x-model="enroll.enroll_date" :max="today" required></label>
+          <label class="field"><?php esc_html_e('Enroll date', 'vorwerk-earning-portal'); ?>*<input class="input" type="date" x-model="enroll.enroll_date" :min="enrollMin" :max="enrollMax" required></label>
         </div>
         <label class="field">
           <span><?php esc_html_e('Contract attachments', 'vorwerk-earning-portal'); ?>* <span class="field-hint"><?php esc_html_e('PDF, JPG or PNG · up to 5 files · 20 MB each', 'vorwerk-earning-portal'); ?></span></span>
@@ -224,13 +246,14 @@ defined('ABSPATH') || exit;
           <div class="table-wrap">
             <table class="table">
               <tbody>
+                <tr><th><?php esc_html_e('Program', 'vorwerk-earning-portal'); ?></th><td x-text="enrollProgram && enrollProgram.name"></td></tr>
                 <tr><th><?php esc_html_e('Name', 'vorwerk-earning-portal'); ?></th><td x-text="enroll.last_name + ' ' + enroll.first_name"></td></tr>
                 <tr><th><?php esc_html_e('Date of birth', 'vorwerk-earning-portal'); ?></th><td x-text="d(enroll.dob)"></td></tr>
                 <tr><th><?php esc_html_e('Email', 'vorwerk-earning-portal'); ?></th><td x-text="enroll.email"></td></tr>
                 <tr><th><?php esc_html_e('Phone', 'vorwerk-earning-portal'); ?></th><td x-text="enroll.phone"></td></tr>
                 <tr><th><?php esc_html_e('Contract signed', 'vorwerk-earning-portal'); ?></th><td x-text="d(enroll.contract_signed_date)"></td></tr>
                 <tr><th><?php esc_html_e('Enroll date', 'vorwerk-earning-portal'); ?></th><td x-text="d(enroll.enroll_date)"></td></tr>
-                <tr><th><?php esc_html_e('90-day window ends', 'vorwerk-earning-portal'); ?></th><td x-text="d(review.window_end_date)"></td></tr>
+                <tr><th x-text="t('window_ends_n', review.window_days)"></th><td x-text="d(review.window_end_date)"></td></tr>
                 <tr><th><?php esc_html_e('Files', 'vorwerk-earning-portal'); ?></th><td x-text="fileNames"></td></tr>
               </tbody>
             </table>
@@ -256,7 +279,7 @@ defined('ABSPATH') || exit;
           <label class="field"><?php esc_html_e('AD name', 'vorwerk-earning-portal'); ?>*
             <select class="input" x-model="sale.advisor_id" required>
               <option value="">— <?php esc_html_e('choose Advisor', 'vorwerk-earning-portal'); ?> —</option>
-              <template x-for="a in sellers" :key="a.advisor_id"><option :value="a.advisor_id" x-text="a.advisor.name + ' · ' + d(a.enroll_date) + ' → ' + d(a.window_end_date)"></option></template>
+              <template x-for="a in sellers" :key="a.advisor_id"><option :value="a.advisor_id" x-text="a.advisor.name + ' · ' + a.campaign_name + ' · ' + d(a.enroll_date) + ' → ' + d(a.window_end_date)"></option></template>
             </select>
           </label>
         </div>
@@ -286,6 +309,7 @@ defined('ABSPATH') || exit;
             <table class="table">
               <tbody>
                 <tr><th><?php esc_html_e('AD name', 'vorwerk-earning-portal'); ?></th><td x-text="saleReview.advisor_name"></td></tr>
+                <tr><th><?php esc_html_e('Program', 'vorwerk-earning-portal'); ?></th><td x-text="saleReview.campaign_name"></td></tr>
                 <tr><th><?php esc_html_e('Invoice Date', 'vorwerk-earning-portal'); ?></th><td x-text="d(saleReview.invoice_date)"></td></tr>
                 <tr><th><?php esc_html_e('Invoice Number', 'vorwerk-earning-portal'); ?></th><td x-text="saleReview.invoice_no"></td></tr>
                 <tr><th><?php esc_html_e('Serial Number(s)', 'vorwerk-earning-portal'); ?></th><td x-text="saleReview.serials.join(', ')"></td></tr>

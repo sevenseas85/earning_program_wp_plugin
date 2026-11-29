@@ -1,10 +1,11 @@
 <?php
 namespace Vorwerk\Portal\Database;
 
-/** Tables of spec v4 §4 and the DEC2026-TM7 seed (§4.1). */
+/** Tables of spec v4 §4, the DEC2026-TM7 seed (§4.1) and the FEB2027-TM7 seed. */
 final class Schema
 {
-    public const CAMPAIGN_CODE = 'DEC2026-TM7';
+    public const DEC_CODE = 'DEC2026-TM7';
+    public const FEB_CODE = 'FEB2027-TM7';
 
     public static function table(string $name): string
     {
@@ -54,6 +55,7 @@ final class Schema
   enroll_open_date date DEFAULT NULL,
   enroll_close_date date DEFAULT NULL,
   lock_date datetime DEFAULT NULL,
+  enroll_period_strict tinyint(1) NOT NULL DEFAULT 0,
   status enum('draft','active','locked','archived') NOT NULL DEFAULT 'draft',
   created_by bigint(20) unsigned NOT NULL DEFAULT 0,
   created_at {$ts},
@@ -72,7 +74,8 @@ final class Schema
   window_end_date date NOT NULL,
   orientation_completed tinyint(1) NOT NULL DEFAULT 0,
   welcome_package_status enum('pending','sent') NOT NULL DEFAULT 'pending',
-  status enum('active','completed','expired') NOT NULL DEFAULT 'active',
+  status enum('active','completed','expired','inactive') NOT NULL DEFAULT 'active',
+  welcome_excluded tinyint(1) NOT NULL DEFAULT 0,
   submitted_by bigint(20) unsigned NOT NULL,
   created_at {$ts},
   updated_at {$up},
@@ -181,6 +184,20 @@ final class Schema
         }
     }
 
+    /** True when the columns added in 2.4.0 exist, so a failed upgrade is retried rather than recorded. */
+    public static function ready(): bool
+    {
+        global $wpdb;
+        $has = static function (string $table, string $column) use ($wpdb): ?string {
+            $row = $wpdb->get_row($wpdb->prepare('SHOW COLUMNS FROM ' . self::table($table) . ' LIKE %s', $column));
+            return $row ? (string) $row->Type : null;
+        };
+
+        return $has('campaigns', 'enroll_period_strict') !== null
+            && $has('campaign_enrollments', 'welcome_excluded') !== null
+            && strpos((string) $has('campaign_enrollments', 'status'), "'inactive'") !== false;
+    }
+
     /** Welcome Packages marked "sent" before delivery was tracked on the award (idempotent). */
     public static function backfill_delivery(): void
     {
@@ -199,21 +216,19 @@ final class Schema
     public static function set_welcome_cutoff(): void
     {
         global $wpdb;
-        $wpdb->query('UPDATE ' . self::table('matrix_rules') . " SET fixed_window_end = '2026-12-31' WHERE metric_basis = 'enrollment' AND fixed_window_end IS NULL");
+        $wpdb->query($wpdb->prepare(
+            'UPDATE ' . self::table('matrix_rules') . ' r JOIN ' . self::table('campaigns') . " c ON c.id = r.campaign_id
+             SET r.fixed_window_end = '2026-12-31'
+             WHERE c.campaign_code = %s AND r.metric_basis = 'enrollment' AND r.fixed_window_end IS NULL",
+            self::DEC_CODE
+        ));
     }
 
-    /** Seed the campaign and its rules once (idempotent). */
+    /** Seed each program and its rules once. An existing program is never touched again. */
     public static function seed(): void
     {
-        global $wpdb;
-        $campaigns = self::table('campaigns');
-        $rules     = self::table('matrix_rules');
-        if ($wpdb->get_var($wpdb->prepare("SELECT id FROM {$campaigns} WHERE campaign_code = %s", self::CAMPAIGN_CODE))) {
-            return;
-        }
-        $now = current_time('mysql');
-        $wpdb->insert($campaigns, [
-            'campaign_code'     => self::CAMPAIGN_CODE,
+        self::seed_campaign([
+            'campaign_code'     => self::DEC_CODE,
             'campaign_name'     => 'Chương trình Earning tháng 12 (TM7)',
             'start_date'        => '2026-12-01 00:00:00',
             'end_date'          => '2027-02-28 23:59:59',
@@ -221,10 +236,47 @@ final class Schema
             'enroll_close_date' => '2026-12-31',
             'lock_date'         => '2027-04-01 00:00:00',
             'status'            => 'active',
-            'created_by'        => get_current_user_id(),
-            'created_at'        => $now,
-            'updated_at'        => $now,
+        ], self::december_rules());
+
+        // Draft: Admin names the welcome gift and activates it under Campaign & Rules.
+        self::seed_campaign([
+            'campaign_code'        => self::FEB_CODE,
+            'campaign_name'        => 'Chương trình Earning tháng 2/2027 (TM7)',
+            'start_date'           => '2027-02-01 00:00:00',
+            'end_date'             => '2027-04-14 23:59:59',
+            'enroll_open_date'     => '2027-02-01',
+            'enroll_close_date'    => '2027-02-28',
+            'enroll_period_strict' => 1,
+            'lock_date'            => '2027-05-15 00:00:00',
+            'status'               => 'draft',
+        ], [
+            ['Quà chào mừng', 'advisor', 'enrollment', 0, 0, null, null, null, 'milestone_gift', null, 'vvn', 0, null, 0, 10],
+            ['Bán 4 TM7 trong 45 ngày: đủ điều kiện nhận 1 TM7', 'advisor', 'personal_units', 4, 0, 45, null, null, 'tm7_device', '1 Thermomix TM7', 'studio_owner', 1, 29700000, 1, 20],
+            ['Thưởng Studio Owner', 'studio_owner', 'active_advisors_count', 2, 1, null, null, null, 'voucher_vnd', null, 'vvn', 0, null, 0, 10],
         ]);
+    }
+
+    private static function december_rules(): array
+    {
+        return [
+            ['Bộ quà chào mừng', 'advisor', 'enrollment', 0, 0, null, null, '2026-12-31', 'milestone_gift', 'Tạp dề + túi gấp', 'vvn', 200000, null, 1, 10],
+            ['Bán 6 TM7 trong 90 ngày: đủ điều kiện nhận 1 TM7', 'advisor', 'personal_units', 6, 0, 90, null, null, 'tm7_device', '1 Thermomix TM7', 'studio_owner', 1, 29700000, 1, 20],
+            ['2 Tư vấn viên, mỗi người bán ít nhất 1 TM7 trong tháng 12', 'studio_owner', 'active_advisors_count', 2, 1, 90, '2026-12-01', '2026-12-31', 'voucher_vnd', 'Phiếu quà tặng 2.500.000 VND', 'vvn', 2500000, null, 1, 10],
+            ['Bán 1 máy trong 60 ngày', 'advisor', 'personal_units', 1, 0, 60, null, null, 'milestone_gift', 'Vinh danh + ly giữ nhiệt', 'vvn', 200000, null, 0, 30],
+            ['Bán 2 máy trong 60 ngày', 'advisor', 'personal_units', 2, 0, 60, null, null, 'milestone_gift', 'Tai nghe', 'vvn', 1500000, null, 0, 40],
+        ];
+    }
+
+    private static function seed_campaign(array $campaign, array $seed): void
+    {
+        global $wpdb;
+        $campaigns = self::table('campaigns');
+        $rules     = self::table('matrix_rules');
+        if ($wpdb->get_var($wpdb->prepare("SELECT id FROM {$campaigns} WHERE campaign_code = %s", $campaign['campaign_code']))) {
+            return;
+        }
+        $now = current_time('mysql');
+        $wpdb->insert($campaigns, $campaign + ['created_by' => get_current_user_id(), 'created_at' => $now, 'updated_at' => $now]);
         $campaignId = (int) $wpdb->insert_id;
         if (!$campaignId) {
             return;
@@ -233,13 +285,6 @@ final class Schema
         $base = [
             'campaign_id' => $campaignId, 'program_option' => 'option_a_december', 'calculation_mode' => 'flat_bonus',
             'max_awards_per_recipient' => 1, 'created_at' => $now, 'updated_at' => $now,
-        ];
-        $seed = [
-            ['Bộ quà chào mừng', 'advisor', 'enrollment', 0, 0, null, null, '2026-12-31', 'milestone_gift', 'Tạp dề + túi gấp', 'vvn', 200000, null, 1, 10],
-            ['Bán 6 TM7 trong 90 ngày: đủ điều kiện nhận 1 TM7', 'advisor', 'personal_units', 6, 0, 90, null, null, 'tm7_device', '1 Thermomix TM7', 'studio_owner', 1, 29700000, 1, 20],
-            ['2 Tư vấn viên, mỗi người bán ít nhất 1 TM7 trong tháng 12', 'studio_owner', 'active_advisors_count', 2, 1, 90, '2026-12-01', '2026-12-31', 'voucher_vnd', 'Phiếu quà tặng 2.500.000 VND', 'vvn', 2500000, null, 1, 10],
-            ['Bán 1 máy trong 60 ngày', 'advisor', 'personal_units', 1, 0, 60, null, null, 'milestone_gift', 'Vinh danh + ly giữ nhiệt', 'vvn', 200000, null, 0, 30],
-            ['Bán 2 máy trong 60 ngày', 'advisor', 'personal_units', 2, 0, 60, null, null, 'milestone_gift', 'Tai nghe', 'vvn', 1500000, null, 0, 40],
         ];
         foreach ($seed as [$label, $role, $metric, $min, $qualifier, $window, $from, $to, $category, $item, $funder, $value, $cost, $active, $priority]) {
             $wpdb->insert($rules, $base + [

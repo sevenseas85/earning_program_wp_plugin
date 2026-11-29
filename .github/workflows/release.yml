@@ -1,0 +1,45 @@
+name: Release
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check versions
+        run: |
+          TAG="${GITHUB_REF_NAME#v}"
+          HEADER=$(sed -n 's/^ \* Version: *//p' vorwerk-earning-portal.php | tr -d '[:space:]')
+          CONST=$(sed -n "s/^define('VW_EP_VERSION', '\(.*\)');/\1/p" vorwerk-earning-portal.php)
+          STABLE=$(sed -n 's/^Stable tag: *//p' readme.txt | tr -d '[:space:]')
+          echo "tag=$TAG header=$HEADER constant=$CONST stable=$STABLE"
+          [ "$TAG" = "$HEADER" ] && [ "$TAG" = "$CONST" ] && [ "$TAG" = "$STABLE" ]
+
+      - name: Build zip
+        run: |
+          mkdir -p dist/vorwerk-earning-portal
+          rsync -a --exclude-from=.distignore --exclude=dist ./ dist/vorwerk-earning-portal/
+          cd dist && zip -rq vorwerk-earning-portal.zip vorwerk-earning-portal
+
+      - name: Release notes
+        run: |
+          TAG="${GITHUB_REF_NAME#v}"
+          {
+            echo "Requires at least: $(sed -n 's/^Requires at least: *//p' readme.txt)"
+            echo "Requires PHP: $(sed -n 's/^Requires PHP: *//p' readme.txt)"
+            echo "Tested up to: $(sed -n 's/^Tested up to: *//p' readme.txt)"
+            echo
+            awk -v v="= $TAG =" '$0==v{f=1;next} /^= /{f=0} f' readme.txt
+          } > dist/notes.md
+          cat dist/notes.md
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: dist/vorwerk-earning-portal.zip
+          body_path: dist/notes.md

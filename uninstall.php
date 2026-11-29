@@ -7,6 +7,7 @@ defined('WP_UNINSTALL_PLUGIN') || exit;
 
 global $wpdb;
 wp_clear_scheduled_hook('vw_ep_daily');
+delete_site_transient('vw_ep_github_release');
 foreach (['vw_admin', 'vw_studio_owner', 'vw_advisor'] as $role) {
     remove_role($role);
 }

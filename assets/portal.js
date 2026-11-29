@@ -1,6 +1,6 @@
 /* Vorwerk Earning Portal – Alpine component. Registered before Alpine starts. */
 document.addEventListener('alpine:init', () => {
-  const blankEnroll = () => ({ first_name: '', last_name: '', dob: '', email: '', phone: '', contract_signed_date: '', enroll_date: '' });
+  const blankEnroll = () => ({ campaign_id: '', advisor_id: '', first_name: '', last_name: '', dob: '', email: '', phone: '', contract_signed_date: '', enroll_date: '' });
   const blankSale = () => ({ advisor_id: '', invoice_date: '', invoice_no: '', serials: [''] });
 
   Alpine.data('vwPortal', () => ({
@@ -27,6 +27,9 @@ document.addEventListener('alpine:init', () => {
     viewerId: '',
     studioId: '', // Admin only: the Studio being worked on
     reason: '',   // Admin only: override reason
+    campaignId: '', // program being viewed
+    available: [],  // own Advisors who may join the program chosen on the enroll form
+    live: [],       // enrollments that can take a sale, across programs
     team: [],
     dash: null,
     chart: null,
@@ -87,10 +90,16 @@ document.addEventListener('alpine:init', () => {
     get isAdmin() { return !!(this.me && this.me.is_admin); },
     /** May enroll and record sales: a Studio Owner, or an Admin who has chosen a Studio. */
     get canWrite() { return this.isOwner || (this.isAdmin && !!this.studioId); },
-    /** Query string that scopes lists to the chosen Studio (Studio Owners are scoped by the server). */
-    get studioQuery() { return this.isAdmin ? '?studio_id=' + encodeURIComponent(this.studioId) : ''; },
-    /** Own Advisors who are active and enrolled. */
-    get sellers() { return this.enrollments.filter(e => e.advisor && e.advisor.status === 'active'); },
+    get campaigns() { return (this.me && this.me.campaigns) || []; },
+    get campaign() { return this.campaigns.find(c => String(c.id) === String(this.campaignId)) || null; },
+    /** Query string for the program and, for Admin, the chosen Studio (Studio Owners are scoped by the server). */
+    query(extra = {}) {
+      const p = new URLSearchParams({ campaign_id: this.campaignId, ...extra });
+      if (this.isAdmin && this.studioId) p.set('studio_id', this.studioId);
+      return '?' + p.toString();
+    },
+    /** Own Advisors who are active and have a live enrollment. */
+    get sellers() { return this.live.filter(e => e.advisor && e.advisor.status === 'active'); },
     get fileNames() { return this.files.map(f => f.name).join(', '); },
 
     // ----------------------------------------------------------- lifecycle
@@ -159,18 +168,23 @@ document.addEventListener('alpine:init', () => {
       await this.run(async () => {
         this.me = await this.api('GET', 'portal/me');
         this.today = this.me.today;
+        this.campaignId = this.me.campaign ? String(this.me.campaign.id) : '';
         await this.fetchDashboard();
       });
     },
 
     async fetchDashboard() {
       if (this.isAdmin && !this.studioId) { this.dash = null; return; }
-      const q = this.viewerId ? '?advisor_id=' + encodeURIComponent(this.viewerId) : this.studioQuery;
+      const q = this.query(this.viewerId ? { advisor_id: this.viewerId } : {});
       this.dash = await this.api('GET', 'dashboard' + q);
       if (this.dash.view === 'studio') this.team = this.dash.advisors;
       setTimeout(() => this.drawChart(), 60); // wait for x-if templates to render the canvas
     },
     loadDashboard() { return this.run(() => this.fetchDashboard()); },
+    changeProgram() {
+      this.dash = null;
+      return this.openTab(this.tab === 'records' ? 'records' : 'dashboard');
+    },
 
     /** Switching Studio discards everything loaded or half-typed for the previous one. */
     changeStudio() {
@@ -178,6 +192,8 @@ document.addEventListener('alpine:init', () => {
       this.team = [];
       this.dash = null;
       this.enrollments = [];
+      this.live = [];
+      this.available = [];
       this.sales = [];
       this.enroll = blankEnroll();
       this.files = [];
@@ -195,12 +211,40 @@ document.addEventListener('alpine:init', () => {
       this.review = null;
       this.saleReview = null;
       if (t === 'dashboard') await this.loadDashboard();
-      if (t === 'sale' || t === 'records') {
+      if (t === 'sale') await this.run(async () => { this.live = await this.api('GET', 'enrollments' + this.query({ live: 1 })); });
+      if (t === 'records') {
         await this.run(async () => {
-          this.enrollments = await this.api('GET', 'enrollments' + this.studioQuery);
-          if (t === 'records') this.sales = await this.api('GET', 'sales' + this.studioQuery);
+          this.enrollments = await this.api('GET', 'enrollments' + this.query());
+          this.sales = await this.api('GET', 'sales' + this.query());
         });
       }
+      if (t === 'enroll') {
+        if (!this.enroll.campaign_id) this.enroll.campaign_id = this.campaignId;
+        await this.loadAvailable();
+      }
+    },
+
+    // ------------------------------------------------------ returning Advisor
+    loadAvailable() {
+      return this.run(async () => {
+        this.available = await this.api('GET', 'enrollments/available' + this.query({ campaign_id: this.enroll.campaign_id }));
+        if (this.enroll.advisor_id && !this.picked) this.pickAdvisor('');
+      }, 'formErr');
+    },
+    get picked() { return this.available.find(a => String(a.id) === String(this.enroll.advisor_id)) || null; },
+    pickAdvisor(id) {
+      this.enroll.advisor_id = id;
+      const a = this.picked;
+      ['first_name', 'last_name', 'dob', 'email', 'phone'].forEach(k => { this.enroll[k] = a ? (a[k] || '') : ''; });
+    },
+    /** A Studio Owner cannot change what is already on an existing profile. */
+    locked(field) { return !!this.picked && (field === 'email' || (!this.isAdmin && !!this.picked[field])); },
+    get enrollProgram() { return this.campaigns.find(c => String(c.id) === String(this.enroll.campaign_id)) || null; },
+    /** Enroll date limits for a program with a strict period. */
+    get enrollMin() { const c = this.enrollProgram; return c && c.enroll_period_strict ? c.enroll_open_date : ''; },
+    get enrollMax() {
+      const c = this.enrollProgram;
+      return c && c.enroll_period_strict && c.enroll_close_date < this.today ? c.enroll_close_date : this.today;
     },
 
     drawChart() {
@@ -253,13 +297,18 @@ document.addEventListener('alpine:init', () => {
     },
     submitEnrollment() {
       return this.run(async () => {
+        const returning = !!this.enroll.advisor_id;
         const e = await this.api('POST', 'enrollments', this.enrollData(false));
+        this.campaignId = String(e.campaign_id);
+        this.viewerId = '';
         this.enroll = blankEnroll();
+        this.enroll.campaign_id = this.campaignId;
+        this.available = this.available.filter(a => a.id !== e.advisor_id);
         this.reason = '';
         this.files = [];
         this.$refs.enrollForm.reset();
         this.review = null;
-        this.done = this.t('enrolled_done', e.advisor.name);
+        this.done = this.t(returning ? 'enrolled_again' : 'enrolled_done', e.advisor.name);
         await this.fetchDashboard();
         window.scrollTo({ top: 0, behavior: 'smooth' });
       }, 'formErr');

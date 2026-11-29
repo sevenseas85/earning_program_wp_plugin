@@ -42,7 +42,7 @@ final class SalesController extends BaseController
 
     public function index(\WP_REST_Request $r)
     {
-        $campaign = $this->campaign();
+        $campaign = $this->campaign($r);
         if (is_wp_error($campaign)) {
             return $campaign;
         }
@@ -68,7 +68,7 @@ final class SalesController extends BaseController
         return rest_ensure_response($out);
     }
 
-    private static function serial(mixed $value): string
+    private static function serial($value): string
     {
         return strtoupper(trim(sanitize_text_field((string) $value)));
     }
@@ -85,20 +85,22 @@ final class SalesController extends BaseController
 
     public function create(\WP_REST_Request $r)
     {
-        $campaign = $this->campaign();
-        if (is_wp_error($campaign)) {
-            return $campaign;
-        }
         $admin    = $this->is_admin();
         $reason   = $this->reason($r);
         $today    = Util::today();
         $errors   = [];
         $override = [];
 
-        $advisor    = Repository::profile((int) $r->get_param('advisor_id'));
-        $enrollment = $advisor ? Repository::enrollment_for($campaign['id'], $advisor['id']) : null;
-        if (!$advisor || !$enrollment) {
+        $advisor = Repository::profile((int) $r->get_param('advisor_id'));
+        // The program is the Advisor's live enrollment. Only Admin may name another one (to correct history).
+        $asked      = $admin ? (int) $r->get_param('campaign_id') : 0;
+        $enrollment = !$advisor ? null : ($asked ? Repository::enrollment_for($asked, $advisor['id']) : Repository::live_enrollment($advisor['id']));
+        $campaign   = $enrollment ? Repository::campaign($enrollment['campaign_id']) : null;
+        if (!$campaign || $campaign['status'] === 'draft') {
             return $this->invalid([__('Choose an enrolled Advisor.', 'vorwerk-earning-portal')]);
+        }
+        if ($enrollment['status'] === 'inactive') {
+            $override[] = __('This enrollment is inactive.', 'vorwerk-earning-portal');
         }
         if ($advisor['status'] !== 'active') {
             $override[] = __('This Advisor is not active.', 'vorwerk-earning-portal');
@@ -153,7 +155,7 @@ final class SalesController extends BaseController
             );
         }
         if ($r->get_param('dry_run')) {
-            return rest_ensure_response(['ok' => true, 'warnings' => $warnings, 'advisor_name' => $advisor['full_name'], 'invoice_date' => $date, 'invoice_no' => $invoice, 'serials' => $serials]);
+            return rest_ensure_response(['ok' => true, 'warnings' => $warnings, 'advisor_name' => $advisor['full_name'], 'campaign_name' => $campaign['campaign_name'], 'invoice_date' => $date, 'invoice_no' => $invoice, 'serials' => $serials]);
         }
 
         $now = Util::now();

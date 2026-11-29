@@ -8,6 +8,8 @@ use Vorwerk\Portal\Data\Repository;
 use Vorwerk\Portal\Database\Schema;
 use Vorwerk\Portal\Engine\RewardEngine;
 use Vorwerk\Portal\Portal\Shortcode;
+use Vorwerk\Portal\Support\GithubUpdater;
+use Vorwerk\Portal\Support\L10nFallback;
 
 final class Plugin
 {
@@ -15,6 +17,7 @@ final class Plugin
 
     public static function boot(): void
     {
+        L10nFallback::hooks();
         add_action('init', static function (): void {
             load_plugin_textdomain('vorwerk-earning-portal', false, dirname(plugin_basename(VW_EP_FILE)) . '/languages');
         }, 1);
@@ -28,12 +31,15 @@ final class Plugin
         if (is_admin()) {
             AdminPages::hooks();
         }
+        if (is_admin() || wp_doing_cron()) {
+            GithubUpdater::hooks();
+        }
     }
 
     public static function activate(): void
     {
-        if (version_compare(PHP_VERSION, '8.1', '<')) {
-            wp_die('Vorwerk Earning Portal requires PHP 8.1 or newer.');
+        if (version_compare(PHP_VERSION, '7.4', '<')) {
+            wp_die('Vorwerk Earning Portal requires PHP 7.4 or newer.');
         }
         self::install();
         self::ensure_portal_page();
@@ -58,6 +64,12 @@ final class Plugin
     {
         $from = get_option('vw_ep_db_version');
         Schema::install();
+        if (!Schema::ready()) {
+            add_action('admin_notices', static function (): void {
+                echo '<div class="notice notice-error"><p>Vorwerk Earning Portal: the database upgrade failed. Check the PHP error log.</p></div>';
+            });
+            return; // version not recorded, so the next request tries again
+        }
         Schema::seed();
         Schema::backfill_delivery();
         if ($from && version_compare($from, '2.3.0', '<')) {
@@ -70,8 +82,7 @@ final class Plugin
     /** Marks finished windows "expired" and keeps awards in line. */
     public static function daily(): void
     {
-        $campaign = Repository::current_campaign();
-        if ($campaign) {
+        foreach (Repository::open_campaigns() as $campaign) {
             (new RewardEngine())->sync_all($campaign['id']);
         }
     }

@@ -17,6 +17,7 @@ final class EnrollmentController extends BaseController
         $this->route('/enrollments', 'GET', [$this, 'index'], [$this, 'can_view']);
         $this->route('/enrollments', 'POST', [$this, 'create'], [$this, 'can_create']);
         $this->route('/enrollments/(?P<id>\d+)', 'GET', [$this, 'show'], [$this, 'can_view_one']);
+        $this->route('/enrollments/available', 'GET', [$this, 'available'], [$this, 'can_create']);
         $this->route('/enrollments/(?P<id>\d+)', 'PATCH', [$this, 'update'], [$this, 'can_manage']);
         $this->route('/enrollments/(?P<id>\d+)/attachments', 'POST', [$this, 'add_files'], [$this, 'can_manage']);
         $this->route('/enrollments/(?P<id>\d+)/attachments/(?P<aid>\d+)', 'GET', [$this, 'download'], [$this, 'can_download']);
@@ -50,7 +51,9 @@ final class EnrollmentController extends BaseController
         $p      = Repository::profile($e['advisor_id']);
         $studio = Repository::profile($e['studio_id']);
         $units  = count(RewardEngine::counted_sales($e, Repository::sales($e['campaign_id'], null, $e['advisor_id'])));
+        $c      = Repository::campaign($e['campaign_id']);
         $out    = [
+            'campaign_id' => $e['campaign_id'], 'campaign_name' => $c['campaign_name'] ?? '',
             'id' => $e['id'], 'advisor_id' => $e['advisor_id'], 'studio_id' => $e['studio_id'],
             'studio_name' => $studio['full_name'] ?? '',
             'advisor' => $p ? $this->public_profile($p) : null,
@@ -68,7 +71,7 @@ final class EnrollmentController extends BaseController
 
     public function index(\WP_REST_Request $r)
     {
-        $campaign = $this->campaign();
+        $campaign = $this->campaign($r);
         if (is_wp_error($campaign)) {
             return $campaign;
         }
@@ -86,7 +89,10 @@ final class EnrollmentController extends BaseController
                 $files   = false;
             }
         }
-        $rows = Repository::enrollments($campaign['id'], $studio, $advisor);
+        // live=1: whoever can take a sale now, across all programs.
+        $rows = $r->get_param('live') && !$advisor
+            ? Repository::live_enrollments($studio)
+            : Repository::enrollments($campaign['id'], $studio, $advisor);
         return rest_ensure_response(array_map(fn($e) => $this->present($e, $files), $rows));
     }
 
@@ -102,12 +108,27 @@ final class EnrollmentController extends BaseController
 
     // ------------------------------------------------------------------ create
 
+    /** Existing Advisors of a studio who have no live enrollment and are not yet in this program. */
+    public function available(\WP_REST_Request $r)
+    {
+        $campaign = $this->campaign($r);
+        if (is_wp_error($campaign)) {
+            return $campaign;
+        }
+        $studioId = $this->is_admin() ? (int) $r->get_param('studio_id') : $this->owner()['id'];
+        // Admin may omit the studio to list everyone; a Studio Owner always has its own id here.
+        $advisors = $studioId ? Repository::advisors_of($studioId) : Repository::profiles(['role_type' => 'vw_advisor']);
+        $rows     = array_filter($advisors, static fn($a) => $a['status'] === 'active'
+            && !Repository::live_enrollment($a['id']) && !Repository::enrollment_for($campaign['id'], $a['id']));
+        return rest_ensure_response(array_values(array_map([$this, 'public_profile'], $rows)));
+    }
+
     public function create(\WP_REST_Request $r)
     {
         if (PrivateFiles::body_too_large()) {
             return $this->error('vw_too_large', sprintf(__('The upload is larger than the server accepts (%s). Attach smaller files.', 'vorwerk-earning-portal'), ini_get('post_max_size')), 413);
         }
-        $campaign = $this->campaign();
+        $campaign = $this->campaign($r);
         if (is_wp_error($campaign)) {
             return $campaign;
         }
@@ -122,12 +143,16 @@ final class EnrollmentController extends BaseController
         // Studio: a Studio Owner is always its own studio; Admin chooses one.
         $studio   = $admin ? Repository::profile((int) $r->get_param('studio_id')) : $this->owner();
         $existing = null;
-        if ($admin && (int) $r->get_param('advisor_id')) {
+        if ((int) $r->get_param('advisor_id')) {
             $existing = Repository::profile((int) $r->get_param('advisor_id'));
-            if (!$existing || $existing['role_type'] !== 'vw_advisor') {
+            if (!$existing || $existing['role_type'] !== 'vw_advisor' || (!$admin && $existing['parent_studio_id'] !== $studio['id'])) {
                 return $this->error('vw_not_found', 'Advisor not found.', 404);
             }
-            $studio = Repository::profile((int) $existing['parent_studio_id']);
+            if ($admin) {
+                $studio = Repository::profile((int) $existing['parent_studio_id']);
+            } elseif ($existing['status'] !== 'active') {
+                return $this->invalid([__('This Advisor is not active.', 'vorwerk-earning-portal')]);
+            }
         }
         if (!$studio || $studio['role_type'] !== 'vw_studio_owner' || $studio['status'] !== 'active') {
             return $this->invalid([__('Choose an active Studio Owner.', 'vorwerk-earning-portal')]);
@@ -142,6 +167,12 @@ final class EnrollmentController extends BaseController
             'contract_signed_date' => Util::date($r->get_param('contract_signed_date')),
             'enroll_date'          => Util::date($r->get_param('enroll_date')),
         ];
+        // A Studio Owner cannot edit an existing profile, only fill in what is still missing.
+        if ($existing && !$admin) {
+            foreach (['first_name', 'last_name', 'dob', 'phone'] as $key) {
+                $d[$key] = $existing[$key] ?: $d[$key];
+            }
+        }
 
         foreach (['first_name' => __('First name', 'vorwerk-earning-portal'), 'last_name' => __('Last name', 'vorwerk-earning-portal')] as $key => $label) {
             if ($d[$key] === '' || mb_strlen($d[$key]) > 80) {
@@ -168,11 +199,23 @@ final class EnrollmentController extends BaseController
         if (!$d['enroll_date'] || $d['enroll_date'] > $today) {
             $errors[] = __('Enroll date is required and cannot be in the future.', 'vorwerk-earning-portal');
         }
-        if ($campaign['status'] !== 'active') {
+        // Programs with a strict enrollment period (February 2027) accept only dates inside it. Not overridable.
+        if ($campaign['enroll_period_strict'] && $d['enroll_date']
+            && ($d['enroll_date'] < $campaign['enroll_open_date'] || $d['enroll_date'] > $campaign['enroll_close_date'])) {
+            $errors[] = sprintf(
+                __('Enroll date for this program must be between %1$s and %2$s.', 'vorwerk-earning-portal'),
+                Util::human_date($campaign['enroll_open_date']), Util::human_date($campaign['enroll_close_date'])
+            );
+        }
+        if ($campaign['status'] === 'draft') {
+            $errors[] = __('The campaign is not open for enrollment.', 'vorwerk-earning-portal');
+        } elseif ($campaign['status'] !== 'active') {
             $override[] = __('The campaign is not open for enrollment.', 'vorwerk-earning-portal');
         }
         if ($existing && Repository::enrollment_for($campaign['id'], $existing['id'])) {
             $errors[] = __('This Advisor is already enrolled in the campaign.', 'vorwerk-earning-portal');
+        } elseif ($existing && Repository::live_enrollment($existing['id'])) {
+            $errors[] = __('This Advisor is still active in another program. Vorwerk Admin must set that enrollment to inactive first.', 'vorwerk-earning-portal');
         }
         if ($override && !($admin && $reason !== '')) {
             $errors = array_merge($errors, $override, $admin ? [__('Give a reason to override.', 'vorwerk-earning-portal')] : []);
@@ -189,7 +232,7 @@ final class EnrollmentController extends BaseController
         }
         $windowEnd = Util::add_days($d['enroll_date'], $this->window_days($campaign['id']));
         if ($dryRun) {
-            return rest_ensure_response(['ok' => true, 'warnings' => $warnings, 'window_end_date' => $windowEnd]);
+            return rest_ensure_response(['ok' => true, 'warnings' => $warnings, 'window_end_date' => $windowEnd, 'window_days' => $this->window_days($campaign['id'])]);
         }
 
         // One transaction: user, profile, enrollment, attachments, audit.
@@ -208,6 +251,10 @@ final class EnrollmentController extends BaseController
         $now = Util::now();
         if ($existing) {
             $advisorId = $existing['id'];
+            Repository::lock_profile($advisorId);
+            if (Repository::live_enrollment($advisorId)) {
+                return $fail($this->error('vw_duplicate', __('This Advisor is still active in another program. Vorwerk Admin must set that enrollment to inactive first.', 'vorwerk-earning-portal'), 409));
+            }
             $full      = self::full_name($d['first_name'], $d['last_name']);
             Repository::update('profiles', [
                 'first_name' => $d['first_name'], 'last_name' => $d['last_name'], 'full_name' => $full, 'dob' => $d['dob'],
@@ -237,7 +284,8 @@ final class EnrollmentController extends BaseController
             return $fail($this->error('vw_files', __('The attachments could not be saved.', 'vorwerk-earning-portal'), 500));
         }
         Audit::log('enrollment.create', 'vw_campaign_enrollments', $enrollmentId, null,
-            $d + ['advisor_id' => $advisorId, 'studio_id' => $studio['id'], 'files' => count($files)], null, $reason);
+            $d + ['campaign_id' => $campaign['id'], 'advisor_id' => $advisorId, 'studio_id' => $studio['id'], 'files' => count($files)], null, $reason);
+        (new RewardEngine())->settle_welcome($enrollmentId);
         Repository::commit();
 
         if ($newUserId) {
@@ -314,6 +362,28 @@ final class EnrollmentController extends BaseController
                 }
             }
         }
+        if ($r->has_param('status')) {
+            $state = (string) $r->get_param('status');
+            if (!in_array($state, ['active', 'inactive'], true)) {
+                $errors[] = 'Invalid enrollment status.';
+            } elseif ($state === 'inactive' && $e['status'] !== 'inactive') {
+                $data['status'] = 'inactive';
+            } elseif ($state === 'active' && $e['status'] === 'inactive') {
+                $advisor = Repository::profile($e['advisor_id']);
+                if (Repository::live_enrollment($e['advisor_id'], $e['id'])) {
+                    $errors[] = 'This Advisor is already active in another program.';
+                } elseif (!$advisor || $advisor['parent_studio_id'] !== $e['studio_id']) {
+                    $errors[] = 'This Advisor has since moved to another studio, so the old enrollment cannot be reactivated.';
+                } else {
+                    $data['status'] = 'active';
+                }
+            }
+        }
+        $campaign = Repository::campaign($e['campaign_id']);
+        if (isset($data['enroll_date']) && $campaign['enroll_period_strict']
+            && ($data['enroll_date'] < $campaign['enroll_open_date'] || $data['enroll_date'] > $campaign['enroll_close_date'])) {
+            $errors[] = 'Enroll date must be inside the program enrollment period.';
+        }
         if ($r->has_param('orientation_completed')) {
             $data['orientation_completed'] = (int) (bool) $r->get_param('orientation_completed');
         }
@@ -335,6 +405,9 @@ final class EnrollmentController extends BaseController
             $data['window_end_date'] = Util::add_days($data['enroll_date'], $this->window_days($e['campaign_id']));
         }
         if ($data) {
+            if (($data['status'] ?? '') === 'inactive') {
+                (new RewardEngine())->sync_advisor($e['campaign_id'], $e['advisor_id']); // settle what is earned before freezing
+            }
             Repository::update('campaign_enrollments', $data + ['updated_at' => Util::now()], ['id' => $e['id']]);
             Audit::log('enrollment.update', 'vw_campaign_enrollments', $e['id'], array_intersect_key($e, $data), $data, null, $reason);
             (new RewardEngine())->sync_advisor($e['campaign_id'], $e['advisor_id']);

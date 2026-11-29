@@ -25,23 +25,26 @@ final class AdminController extends BaseController
 
     // --------------------------------------------------------- campaign, rules
 
-    public function show_campaign()
+    public function show_campaign(\WP_REST_Request $r)
     {
-        $c = $this->campaign();
-        if (is_wp_error($c)) {
-            return $c;
-        }
+        $c = $this->campaign($r);
+        return is_wp_error($c) ? $c : $this->campaign_payload($c);
+    }
+
+    private function campaign_payload(array $c)
+    {
         $rules = array_map(static function ($rule) {
             $rule['reward_value']              = (float) $rule['reward_value'];
             $rule['reward_unit_cost_excl_vat'] = $rule['reward_unit_cost_excl_vat'] === null ? null : (float) $rule['reward_unit_cost_excl_vat'];
             return $rule;
         }, Repository::rules($c['id'], false));
-        return rest_ensure_response(['campaign' => $this->public_campaign($c), 'rules' => $rules]);
+        $welcome = array_filter(Repository::awards($c['id'], null, null, 'earned'), static fn($a) => $a['metric_basis'] === 'enrollment');
+        return rest_ensure_response(['campaign' => $this->public_campaign($c), 'rules' => $rules, 'welcome_count' => count($welcome)]);
     }
 
     public function save_campaign(\WP_REST_Request $r)
     {
-        $c = $this->campaign();
+        $c = $this->campaign($r);
         if (is_wp_error($c)) {
             return $c;
         }
@@ -59,6 +62,15 @@ final class AdminController extends BaseController
         if (!in_array($status, ['draft', 'active', 'locked', 'archived'], true)) {
             $errors[] = 'Invalid status.';
         }
+        // Without a named, active welcome gift and TM7 rule, early enrollments would be handled wrongly.
+        if ($status === 'active' && $c['status'] !== 'active') {
+            foreach (Repository::rules($c['id'], false) as $rule) {
+                if (($rule['metric_basis'] === 'enrollment' || $rule['reward_category'] === 'tm7_device')
+                    && (!$rule['is_active'] || (string) $rule['reward_item_name'] === '')) {
+                    $errors[] = 'Before activating the program, name and activate the rule "' . $rule['rule_label'] . '".';
+                }
+            }
+        }
         if ($errors) {
             return $this->invalid($errors);
         }
@@ -68,7 +80,7 @@ final class AdminController extends BaseController
         ];
         Repository::update('campaigns', $data + ['updated_at' => Util::now()], ['id' => $c['id']]);
         Audit::log('campaign.update', 'vw_campaigns', $c['id'], array_intersect_key($c, $data), $data, null, $this->reason($r));
-        return $this->show_campaign();
+        return $this->campaign_payload(Repository::campaign($c['id']));
     }
 
     /** Editable parts of a rule (spec §3.3 / §4.1). Structure (role, metric, category) is fixed. */
@@ -86,6 +98,7 @@ final class AdminController extends BaseController
         $win   = $r->get_param('window_days');
         $from  = Util::date($r->get_param('fixed_window_start'));
         $to    = Util::date($r->get_param('fixed_window_end'));
+        $units = (int) ($r->get_param('qualifier_min_units') ?? $rule['qualifier_min_units']);
         $errors = [];
         if ($label === '' || mb_strlen($label) > 150) {
             $errors[] = 'Label is required (up to 150 characters).';
@@ -99,6 +112,12 @@ final class AdminController extends BaseController
         if ($from && $to && $to < $from) {
             $errors[] = 'The fixed window ends before it starts.';
         }
+        if ($rule['metric_basis'] === 'active_advisors_count' && $units < 1) {
+            $errors[] = 'TM7 per Advisor must be at least 1.';
+        }
+        if ($r->get_param('is_active') && $item === '') {
+            $errors[] = 'Enter the reward / gift name before activating this rule.';
+        }
         if ($errors) {
             return $this->invalid($errors);
         }
@@ -106,12 +125,12 @@ final class AdminController extends BaseController
             'rule_label' => $label, 'reward_item_name' => $item !== '' ? mb_substr($item, 0, 150) : null, 'reward_value' => (float) $value,
             'reward_unit_cost_excl_vat' => ($cost === null || $cost === '') ? null : (float) $cost, 'min_units' => $min,
             'window_days' => ($win === null || $win === '') ? null : max(1, (int) $win), 'fixed_window_start' => $from,
-            'fixed_window_end' => $to, 'is_active' => (int) (bool) $r->get_param('is_active'),
+            'fixed_window_end' => $to, 'is_active' => (int) (bool) $r->get_param('is_active'), 'qualifier_min_units' => max(0, $units),
         ];
         Repository::update('matrix_rules', $data + ['updated_at' => Util::now()], ['id' => $rule['id']]);
         Audit::log('rule.update', 'vw_matrix_rules', $rule['id'], array_intersect_key($rule, $data), $data, null, $this->reason($r));
         (new RewardEngine())->sync_all($rule['campaign_id']);
-        return $this->show_campaign();
+        return $this->campaign_payload(Repository::campaign($rule['campaign_id']));
     }
 
     // ------------------------------------------------------------------- users
@@ -230,21 +249,22 @@ final class AdminController extends BaseController
         Audit::log('user.update', 'vw_profiles', $p['id'], $this->public_profile($p), $after, null, $reason);
 
         // Moving or (de)activating an Advisor changes which studio counts them.
-        $campaign = Repository::current_campaign();
-        if ($campaign && $role === 'vw_advisor') {
+        if ($role === 'vw_advisor') {
             $engine = new RewardEngine();
             $moved  = $parent !== $p['parent_studio_id'];
-            if ($moved) {
-                $enrollment = Repository::enrollment_for($campaign['id'], $p['id']);
-                if ($enrollment) {
-                    Repository::update('campaign_enrollments', ['studio_id' => $parent], ['id' => $enrollment['id']]);
-                    Repository::update('sales_ledger', ['studio_id' => $parent], ['campaign_id' => $campaign['id'], 'advisor_id' => $p['id']]);
-                    Repository::update('reward_awards', ['studio_id' => $parent], ['campaign_id' => $campaign['id'], 'recipient_profile_id' => $p['id']]);
-                }
+            $live   = Repository::live_enrollment($p['id']);
+            if ($moved && $live) {
+                // Only the live enrollment follows the Advisor; earlier programs stay with the old studio.
+                $where = ['campaign_id' => $live['campaign_id'], 'advisor_id' => $p['id']];
+                Repository::update('campaign_enrollments', ['studio_id' => $parent], ['id' => $live['id']]);
+                Repository::update('sales_ledger', ['studio_id' => $parent], $where);
+                Repository::update('reward_awards', ['studio_id' => $parent], ['campaign_id' => $live['campaign_id'], 'recipient_profile_id' => $p['id']]);
             }
-            $engine->sync_advisor($campaign['id'], $p['id']);
-            if ($moved && $p['parent_studio_id']) {
-                $engine->sync_studio($campaign['id'], $p['parent_studio_id']);
+            foreach (Repository::enrollments_of($p['id']) as $e) {
+                $engine->sync_advisor($e['campaign_id'], $p['id']);
+                if ($moved && $p['parent_studio_id']) {
+                    $engine->sync_studio($e['campaign_id'], $p['parent_studio_id']);
+                }
             }
         }
         return rest_ensure_response($after);

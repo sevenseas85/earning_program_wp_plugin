@@ -41,7 +41,12 @@ final class DashboardController extends BaseController
     public function me()
     {
         $me       = $this->profile();
-        $campaign = Repository::current_campaign();
+        $campaign  = Repository::default_campaign();
+        $campaigns = Repository::open_campaigns();
+        if ($me && $me['role_type'] === 'vw_advisor' && ($live = Repository::live_enrollment($me['id']))) {
+            $mine     = Repository::campaign($live['campaign_id']);
+            $campaign = in_array($mine, $campaigns, false) ? $mine : $campaign;
+        }
         return rest_ensure_response([
             'profile'  => $me ? $this->public_profile($me) : null,
             'is_admin' => $this->is_admin(),
@@ -53,6 +58,7 @@ final class DashboardController extends BaseController
                 ))
                 : [],
             'campaign' => $campaign ? $this->public_campaign($campaign) : null,
+            'campaigns' => array_map([$this, 'public_campaign'], $campaigns),
             'today'    => Util::today(),
         ]);
     }
@@ -70,7 +76,7 @@ final class DashboardController extends BaseController
 
     public function dashboard(\WP_REST_Request $r)
     {
-        $campaign = $this->campaign();
+        $campaign = $this->campaign($r);
         if (is_wp_error($campaign)) {
             return $campaign;
         }
@@ -100,26 +106,31 @@ final class DashboardController extends BaseController
 
         if ($subject && $subject['role_type'] === 'vw_advisor') {
             $e = Repository::enrollment_for($campaign['id'], $subject['id']);
+            // A Studio Owner does not see what an Advisor did while in another studio.
+            $foreign = $e && $me && $me['role_type'] === 'vw_studio_owner' && $e['studio_id'] !== $me['id'];
+            if ($foreign) {
+                $e = null;
+            }
             if ($e) {
                 $engine->sync_advisor($campaign['id'], $subject['id']); // keeps expiry current without waiting for cron
                 $e = Repository::enrollment($e['id']);
             }
-            $sales = Repository::sales($campaign['id'], null, $subject['id']);
+            $sales = $foreign ? [] : Repository::sales($campaign['id'], null, $subject['id']);
             return rest_ensure_response($base + [
                 'view'       => 'advisor',
                 'advisor'    => $this->public_profile($subject),
                 'enrollment' => $e ? [
                     'enroll_date' => $e['enroll_date'], 'window_end_date' => $e['window_end_date'], 'status' => $e['status'],
                     'welcome_package_status' => RewardEngine::welcome_status($e, Repository::rules($campaign['id'], false)), 'orientation_completed' => $e['orientation_completed'],
-                    'days_left' => max(0, Util::days_between($today, $e['window_end_date'])),
+                    'days_left' => $e['status'] === 'inactive' ? 0 : max(0, Util::days_between($today, $e['window_end_date'])),
                 ] : null,
-                'rules' => $engine->advisor_lines($campaign['id'], $subject['id']),
+                'rules' => $foreign ? [] : $engine->advisor_lines($campaign['id'], $subject['id']),
                 'units' => count(RewardEngine::counted_sales($e, $sales)),
                 'sales' => array_map(static fn($s) => [
                     'id' => $s['id'], 'invoice_date' => $s['invoice_date'], 'invoice_no' => $s['invoice_no'],
                     'serial_no' => $s['serial_no'], 'status' => $s['status'], 'counted' => RewardEngine::counts($e, $s),
                 ], $sales),
-                'awards' => array_map([$this, 'award_public'], Repository::awards($campaign['id'], null, $subject['id'], 'earned')),
+                'awards' => $foreign ? [] : array_map([$this, 'award_public'], Repository::awards($campaign['id'], null, $subject['id'], 'earned')),
             ]);
         }
 
@@ -154,7 +165,7 @@ final class DashboardController extends BaseController
             $rows[] = [
                 'id' => $a['id'], 'name' => $a['full_name'], 'code' => $a['advisor_code'], 'active' => $a['status'] === 'active',
                 'enrolled' => (bool) $e, 'enroll_date' => $e['enroll_date'] ?? null, 'window_end_date' => $e['window_end_date'] ?? null,
-                'days_left' => $e ? max(0, Util::days_between($today, $e['window_end_date'])) : null,
+                'days_left' => !$e ? null : ($e['status'] === 'inactive' ? 0 : max(0, Util::days_between($today, $e['window_end_date']))),
                 'status' => $e['status'] ?? null, 'welcome_package_status' => $e ? RewardEngine::welcome_status($e, $rules) : null,
                 'units' => $count, 'qualified' => isset($tm7[$a['id']]),
             ];
@@ -175,7 +186,7 @@ final class DashboardController extends BaseController
 
     public function awards(\WP_REST_Request $r)
     {
-        $campaign = $this->campaign();
+        $campaign = $this->campaign($r);
         if (is_wp_error($campaign)) {
             return $campaign;
         }

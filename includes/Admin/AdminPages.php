@@ -2,6 +2,7 @@
 namespace Vorwerk\Portal\Admin;
 
 use Vorwerk\Portal\Api\Router;
+use Vorwerk\Portal\Data\Repository;
 use Vorwerk\Portal\Support\PrivateFiles;
 use Vorwerk\Portal\Support\Util;
 
@@ -14,6 +15,7 @@ final class AdminPages
         'vw-rewards'     => ['rewards', 'Rewards'],
         'vw-users'       => ['users', 'Users & Hierarchy'],
         'vw-audit'       => ['audit', 'Audit Log'],
+        'vw-tools'       => ['tools', 'Import / Export'],
     ];
 
     public static function hooks(): void
@@ -21,6 +23,7 @@ final class AdminPages
         add_action('admin_menu', [self::class, 'menu']);
         add_action('admin_enqueue_scripts', [self::class, 'assets']);
         add_action('admin_notices', [self::class, 'storage_notice']);
+        ConfigTransfer::hooks();
     }
 
     /** Enrollment needs a writable private folder; say so before a Studio Owner hits the error. */
@@ -54,6 +57,10 @@ final class AdminPages
             'root'  => esc_url_raw(rest_url(Router::NS . '/')),
             'nonce' => wp_create_nonce('wp_rest'),
             'today' => Util::today(),
+            'campaigns' => array_map(static fn($c) => [
+                'id' => $c['id'], 'code' => $c['campaign_code'], 'name' => $c['campaign_name'], 'status' => $c['status'],
+            ], Repository::campaigns()),
+            'campaignId' => Repository::default_campaign()['id'] ?? 0,
         ]);
     }
 

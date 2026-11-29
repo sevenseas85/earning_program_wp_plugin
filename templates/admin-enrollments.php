@@ -7,6 +7,7 @@ defined('ABSPATH') || exit;
   <hr class="wp-header-end">
   <div class="vw-ok" x-show="msg" x-text="msg"></div>
   <div class="vw-errs" x-show="err" x-text="err"></div>
+  <?php require __DIR__ . '/admin-program.php'; ?>
 
   <template x-if="create">
     <form class="vw-card" @submit.prevent="submit($event)">
@@ -41,6 +42,12 @@ defined('ABSPATH') || exit;
   <template x-if="edit">
     <div class="vw-card">
       <h2 x-text="'Edit: ' + edit.advisor.name"></h2>
+      <p>
+        <span class="vw-badge" :class="edit.status" x-text="edit.status"></span>
+        <button type="button" class="button" x-show="edit.status!=='inactive'" @click="setState('inactive')" :disabled="busy">Set inactive</button>
+        <button type="button" class="button" x-show="edit.status==='inactive'" @click="setState('active')" :disabled="busy">Reactivate</button>
+        <span class="description">An Advisor can join another program only after this enrollment is inactive.</span>
+      </p>
       <p class="description">Name, email, phone and date of birth are edited under Users &amp; Hierarchy.</p>
       <form @submit.prevent="save()">
         <div class="vw-grid">

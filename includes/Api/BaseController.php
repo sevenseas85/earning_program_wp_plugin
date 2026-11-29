@@ -12,7 +12,8 @@ abstract class BaseController
 {
     abstract public function register(): void;
 
-    protected function route(string $path, string $method, callable $cb, callable|string $permission): void
+    /** @param callable|string $permission */
+    protected function route(string $path, string $method, callable $cb, $permission): void
     {
         register_rest_route(Router::NS, $path, ['methods' => $method, 'callback' => $cb, 'permission_callback' => $permission]);
     }
@@ -90,9 +91,15 @@ abstract class BaseController
 
     // ------------------------------------------------------------------ shared
 
-    protected function campaign(): array|\WP_Error
+    /** The program named by campaign_id, else the default one. Draft and archived programs are Admin only. */
+    protected function campaign(?\WP_REST_Request $r = null): array|\WP_Error
     {
-        return Repository::current_campaign() ?? $this->error('vw_campaign', 'No campaign is set up.', 404);
+        $id = $r ? (int) $r->get_param('campaign_id') : 0;
+        $c  = $id ? Repository::campaign($id) : Repository::default_campaign();
+        if ($c && !$this->is_admin() && in_array($c['status'], ['draft', 'archived'], true)) {
+            $c = null;
+        }
+        return $c ?? $this->error('vw_campaign', 'No campaign is set up.', 404);
     }
 
     protected function reason(\WP_REST_Request $r): string
@@ -116,15 +123,16 @@ abstract class BaseController
             'id' => $c['id'], 'code' => $c['campaign_code'], 'name' => $c['campaign_name'], 'status' => $c['status'],
             'start_date' => substr($c['start_date'], 0, 10), 'end_date' => substr($c['end_date'], 0, 10),
             'enroll_open_date' => $c['enroll_open_date'], 'enroll_close_date' => $c['enroll_close_date'], 'lock_date' => $c['lock_date'],
+            'enroll_period_strict' => $c['enroll_period_strict'],
         ];
     }
 
-    protected static function phone(mixed $value): string
+    protected static function phone($value): string
     {
         return preg_replace('/[\s.\-()]/', '', sanitize_text_field((string) $value));
     }
 
-    protected static function name_part(mixed $value): string
+    protected static function name_part($value): string
     {
         return trim(sanitize_text_field((string) $value));
     }

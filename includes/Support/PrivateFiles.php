@@ -37,7 +37,7 @@ final class PrivateFiles
     }
 
     /** Normalise one $_FILES entry (single or multiple) to a list. */
-    public static function normalise(mixed $files): array
+    public static function normalise($files): array
     {
         if (!is_array($files) || !isset($files['name'])) {
             return [];

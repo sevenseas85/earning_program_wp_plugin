@@ -22,9 +22,24 @@
   }
   const api = async (method, path, body) => (await request(method, path, body)).json();
 
+  /** The chosen program, remembered in this browser. */
+  const savedProgram = () => {
+    let id = '';
+    try { id = localStorage.getItem('vw_program') || ''; } catch (e) { /* storage blocked */ }
+    return cfg.campaigns.some((c) => String(c.id) === id) ? id : String(cfg.campaignId);
+  };
+
   /** Shared busy / error / success handling. */
   const base = () => ({
     msg: '', err: '', busy: false, today: cfg.today,
+    programs: cfg.campaigns, campaignId: savedProgram(),
+    /** Adds the chosen program to an API path. */
+    scoped(path) { return path + (path.includes('?') ? '&' : '?') + 'campaign_id=' + this.campaignId; },
+    pickProgram() {
+      try { localStorage.setItem('vw_program', this.campaignId); } catch (e) { /* storage blocked */ }
+      this.edit = null; this.create = null;
+      return this.run(() => this.reload());
+    },
     async run(fn, ok = '') {
       this.busy = true; this.msg = ''; this.err = '';
       try { await fn(); this.msg = ok; } catch (e) { this.err = e.message; window.scrollTo({ top: 0, behavior: 'smooth' }); } finally { this.busy = false; }
@@ -37,36 +52,37 @@
   document.addEventListener('alpine:init', () => {
     // ---------------------------------------------------- campaign & rules
     Alpine.data('vwCampaign', component(() => ({
-      form: null, rules: [],
-      async init() { await this.run(async () => this.apply(await api('GET', 'admin/campaign'))); },
+      form: null, rules: [], welcomeCount: 0,
+      async init() { await this.run(() => this.reload()); },
+      async reload() { this.form = null; this.rules = []; this.apply(await api('GET', this.scoped('admin/campaign'))); },
       apply(d) {
         this.form = { ...d.campaign, lock_date: (d.campaign.lock_date || '').slice(0, 10) };
         this.rules = d.rules;
+        this.welcomeCount = d.welcome_count;
+        const c = this.programs.find((x) => x.id === d.campaign.id);
+        if (c) { c.name = d.campaign.name; c.status = d.campaign.status; }
       },
-      save() { return this.run(async () => this.apply(await api('PATCH', 'admin/campaign', this.form)), 'Campaign saved.'); },
+      save() { return this.run(async () => this.apply(await api('PATCH', 'admin/campaign', { ...this.form, campaign_id: this.form.id })), 'Campaign saved.'); },
       saveRule(r) { return this.run(async () => this.apply(await api('PATCH', 'admin/rules/' + r.id, r)), 'Rule saved and rewards re-checked.'); },
     })));
 
     // --------------------------------------------------------- enrollments
     Alpine.data('vwEnrollments', component(() => ({
-      list: [], users: [], studios: [], search: '', create: null, edit: null,
+      list: [], studios: [], unenrolled: [], search: '', create: null, edit: null,
       async init() { await this.run(() => this.load()); },
+      reload() { return this.load(); },
       async load() {
-        this.list = await api('GET', 'enrollments');
-        const d = await api('GET', 'admin/users');
-        this.users = d.users; this.studios = d.studios;
+        this.list = await api('GET', this.scoped('enrollments'));
+        this.unenrolled = await api('GET', this.scoped('enrollments/available'));
+        this.studios = (await api('GET', 'admin/users')).studios;
       },
       get filtered() { return this.list.filter((e) => matches(this.search, e.advisor.name, e.advisor.email, e.studio_name)); },
-      get unenrolled() {
-        const done = new Set(this.list.map((e) => e.advisor_id));
-        return this.users.filter((u) => u.role_type === 'vw_advisor' && u.status === 'active' && !done.has(u.id));
-      },
       add() {
         this.edit = null; this.msg = ''; this.err = '';
         this.create = { advisor_id: '', studio_id: '', first_name: '', last_name: '', dob: '', email: '', phone: '', contract_signed_date: '', enroll_date: '', reason: '' };
       },
       pickAdvisor() {
-        const a = this.users.find((u) => String(u.id) === String(this.create.advisor_id));
+        const a = this.unenrolled.find((u) => String(u.id) === String(this.create.advisor_id));
         Object.assign(this.create, a
           ? { first_name: a.first_name, last_name: a.last_name, email: a.email, phone: a.phone, dob: a.dob || '' }
           : { first_name: '', last_name: '', email: '', phone: '', dob: '' });
@@ -75,6 +91,7 @@
         return this.run(async () => {
           const data = new FormData();
           Object.entries(this.create).forEach(([k, v]) => { if (v !== '') data.append(k, v); });
+          data.append('campaign_id', this.campaignId);
           Array.from(ev.target.querySelector('input[type=file]').files).forEach((f) => data.append('attachments[]', f));
           await api('POST', 'enrollments', data);
           this.create = null;
@@ -98,6 +115,16 @@
           this.edit = null;
           await this.load();
         }, 'Enrollment updated.');
+      },
+      setState(status) {
+        const verb = status === 'inactive' ? 'Set this enrollment inactive? Nothing new can be earned in it.' : 'Reactivate this enrollment?';
+        const reason = prompt(verb + ' Give a reason:');
+        if (!reason) return;
+        return this.run(async () => {
+          await api('PATCH', 'enrollments/' + this.edit.id, { status, reason });
+          this.edit = null;
+          await this.load();
+        }, status === 'inactive' ? 'Enrollment set inactive.' : 'Enrollment reactivated.');
       },
       addFiles(ev) {
         const form = ev.target;
@@ -136,11 +163,12 @@
       list: [], enrollments: [], search: '', edit: null, notice: '',
       form: { advisor_id: '', invoice_date: '', invoice_no: '', serials: '', reason: '' },
       async init() { await this.run(() => this.load()); },
-      async load() { this.list = await api('GET', 'sales'); this.enrollments = await api('GET', 'enrollments'); },
+      reload() { return this.load(); },
+      async load() { this.list = await api('GET', this.scoped('sales')); this.enrollments = await api('GET', this.scoped('enrollments')); },
       get filtered() { return this.list.filter((s) => matches(this.search, s.serial_no, s.invoice_no, s.advisor_name)); },
       add() {
         return this.run(async () => {
-          const d = await api('POST', 'sales', this.form);
+          const d = await api('POST', 'sales', { ...this.form, campaign_id: this.campaignId });
           this.form = { advisor_id: '', invoice_date: '', invoice_no: '', serials: '', reason: '' };
           await this.load();
           this.notice = (d.warnings || []).join(' ');
@@ -188,7 +216,8 @@
           await this.load();
         }, undo ? 'Delivery undone.' : 'Delivery saved.');
       },
-      async load() { this.rows = await api('GET', 'reward-awards?status=' + this.status); },
+      reload() { return this.load(); },
+      async load() { this.rows = await api('GET', this.scoped('reward-awards?status=' + this.status)); },
       cancel(a) {
         const sent = a.delivered_at ? 'It was already delivered on ' + a.delivered_at + '. ' : '';
         const reason = prompt('Cancel this award for ' + a.recipient_name + '? ' + sent + 'It will not be restored automatically. Give a reason:');
@@ -205,7 +234,7 @@
         const lines = [head.join(',')].concat(this.shown.map((a) => head.map((k) => esc(a[k])).join(',')));
         const url = URL.createObjectURL(new Blob(['﻿' + lines.join('\n')], { type: 'text/csv;charset=utf-8' }));
         const link = document.createElement('a');
-        link.href = url; link.download = 'tm7-rewards-' + this.today + '.csv'; link.click();
+        link.href = url; link.download = 'tm7-rewards-' + this.programs.find((c) => String(c.id) === this.campaignId).code + '-' + this.today + '.csv'; link.click();
         URL.revokeObjectURL(url);
       },
     })));

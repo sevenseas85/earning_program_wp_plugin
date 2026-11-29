@@ -6,6 +6,7 @@ defined('ABSPATH') || exit;
   <hr class="wp-header-end">
   <div class="vw-ok" x-show="msg" x-text="msg"></div>
   <div class="vw-errs" x-show="err" x-text="err"></div>
+  <?php require __DIR__ . '/admin-program.php'; ?>
   <template x-if="edit">
     <div class="vw-card">
       <h2 x-text="'Delivery: ' + edit.item + ' for ' + edit.name"></h2>

@@ -5,6 +5,7 @@ defined('ABSPATH') || exit;
   <h1>Campaign &amp; Rules</h1>
   <div class="vw-ok" x-show="msg" x-text="msg"></div>
   <div class="vw-errs" x-show="err" x-text="err"></div>
+  <?php require __DIR__ . '/admin-program.php'; ?>
 
   <template x-if="form">
     <form class="vw-card" @submit.prevent="save()">
@@ -24,6 +25,7 @@ defined('ABSPATH') || exit;
     <form class="vw-card" @submit.prevent="saveRule(r)">
       <h2><span x-text="r.rule_label"></span> <span class="vw-badge" :class="r.is_active ? 'active' : 'archived'" x-text="r.is_active ? 'active' : 'inactive'"></span></h2>
       <p class="description" x-text="(r.target_role==='advisor' ? 'Advisor' : 'Studio Owner') + ' · ' + r.metric_basis.replaceAll('_',' ') + ' · ' + r.reward_category.replaceAll('_',' ') + ' · funded by ' + (r.reward_funded_by==='vvn' ? 'Vorwerk Vietnam' : 'Studio Owner')"></p>
+      <p class="description" x-show="r.metric_basis==='enrollment'" x-text="'Welcome gifts earned so far: ' + welcomeCount + ' (one per eligible enrollment, no limit)'"></p>
       <div class="vw-grid">
         <label>Label<input type="text" x-model="r.rule_label" maxlength="150" required></label>
         <label>Reward / gift name<input type="text" x-model="r.reward_item_name" maxlength="150"></label>
@@ -31,6 +33,7 @@ defined('ABSPATH') || exit;
         <label x-show="r.reward_category==='tm7_device'">Price excl. VAT (information)<input type="number" min="0" step="1" x-model="r.reward_unit_cost_excl_vat"></label>
         <label x-show="r.metric_basis!=='enrollment'"><span x-text="r.metric_basis==='active_advisors_count' ? 'Advisors needed' : 'TM7 needed'"></span><input type="number" min="1" x-model="r.min_units"></label>
         <label x-show="r.metric_basis==='enrollment'">Enrolled on or before <small>(empty = no limit)</small><input type="date" x-model="r.fixed_window_end"></label>
+        <label x-show="r.metric_basis==='active_advisors_count'">TM7 per Advisor<input type="number" min="1" x-model="r.qualifier_min_units"></label>
         <label x-show="r.metric_basis==='personal_units'">Window (days from enroll)<input type="number" min="1" x-model="r.window_days"></label>
         <label x-show="r.metric_basis==='active_advisors_count'">Fixed window from<input type="date" x-model="r.fixed_window_start"></label>
         <label x-show="r.metric_basis==='active_advisors_count'">Fixed window to<input type="date" x-model="r.fixed_window_end"></label>

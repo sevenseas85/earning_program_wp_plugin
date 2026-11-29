@@ -43,6 +43,9 @@ final class RewardEngine
     public static function welcome_status(array $enrollment, array $rules): string
     {
         if ($enrollment['welcome_package_status'] !== 'sent') {
+            if (!empty($enrollment['welcome_excluded'])) {
+                return 'not_eligible';
+            }
             foreach ($rules as $r) {
                 if ($r['metric_basis'] === 'enrollment' && !self::enroll_date_eligible($r, $enrollment['enroll_date'])) {
                     return 'not_eligible';
@@ -70,7 +73,7 @@ final class RewardEngine
             if ($enrollment) {
                 $end = $enrollment['window_end_date'];
                 if ($r['metric_basis'] === 'enrollment') {
-                    $eligible            = self::enroll_date_eligible($r, $enrollment['enroll_date']);
+                    $eligible            = empty($enrollment['welcome_excluded']) && self::enroll_date_eligible($r, $enrollment['enroll_date']);
                     $line['progress']    = (int) $eligible;
                     $line['achieved_on'] = $eligible ? $enrollment['enroll_date'] : null;
                 } elseif ($r['metric_basis'] === 'orientation_completed') {
@@ -92,6 +95,8 @@ final class RewardEngine
                     $line['status'] = 'achieved';
                 } elseif ($r['metric_basis'] === 'enrollment') {
                     $line['status'] = 'not_eligible';
+                } elseif (($enrollment['status'] ?? '') === 'inactive') {
+                    $line['status'] = 'inactive';
                 } elseif ($today <= $end) {
                     $line['status']    = 'in_progress';
                     $line['days_left'] = Util::days_between($today, $end);
@@ -106,8 +111,8 @@ final class RewardEngine
 
     /**
      * Studio Owner rules (voucher).
-     * "Expired" enrollments still count: a window can only expire after December, so this never lets a late
-     * sale qualify; it stops an earned voucher being cancelled just because the 90 days later ran out.
+     * "Expired" and "inactive" enrollments still count: only sales inside the Advisor's own window are counted,
+     * and an earned voucher must not be cancelled because the window ran out or the Advisor changed program.
      *
      * @param array[] $recruits each: advisor_id, name, active (bool), enrollment (?array), sales (array[])
      */
@@ -125,7 +130,7 @@ final class RewardEngine
             $quals = [];
             foreach ($recruits as $rc) {
                 $e = $rc['enrollment'] ?? null;
-                if (empty($rc['active']) || !$e || !in_array($e['status'], ['active', 'completed', 'expired'], true)) {
+                if (empty($rc['active']) || !$e || !in_array($e['status'], ['active', 'completed', 'expired', 'inactive'], true)) {
                     continue;
                 }
                 $in = array_values(array_filter(self::counted_sales($e, $rc['sales'] ?? []), static fn($s) => (!$from || $s['invoice_date'] >= $from)
@@ -180,6 +185,37 @@ final class RewardEngine
         return self::evaluate_studio($recruits, Repository::rules($campaignId), Util::today());
     }
 
+    /**
+     * Joining a program that has a welcome gift: someone who was already given one gets no second gift;
+     * a gift still pending in an earlier program is cancelled and replaced by this one.
+     */
+    public function settle_welcome(int $enrollmentId): void
+    {
+        $new   = Repository::enrollment($enrollmentId);
+        $rules = array_filter(Repository::rules($new['campaign_id']), static fn($r) => $r['metric_basis'] === 'enrollment'
+            && self::enroll_date_eligible($r, $new['enroll_date']));
+        if (!$rules) {
+            return;
+        }
+        if (Repository::welcome_delivered($new['advisor_id'])) {
+            Repository::update('campaign_enrollments', ['welcome_excluded' => 1], ['id' => $new['id']]);
+            return;
+        }
+        foreach (Repository::enrollments_of($new['advisor_id']) as $old) {
+            if ($old['id'] === $new['id'] || $old['welcome_excluded']) {
+                continue;
+            }
+            Repository::update('campaign_enrollments', ['welcome_excluded' => 1], ['id' => $old['id']]);
+            foreach (Repository::awards($old['campaign_id'], null, $old['advisor_id'], 'earned') as $a) {
+                if ($a['metric_basis'] === 'enrollment') {
+                    // updated_by marks a deliberate cancellation, which the engine never restores.
+                    Repository::update('reward_awards', ['status' => 'cancelled', 'updated_by' => get_current_user_id()], ['id' => $a['id']]);
+                    Audit::log('award.cancel', 'vw_reward_awards', $a['id'], ['status' => 'earned'], ['status' => 'cancelled'], null, 'Replaced by the welcome gift of a new program.');
+                }
+            }
+        }
+    }
+
     /** completed = qualified for the device; expired = window over without qualifying. */
     private function refresh_enrollment(array $enrollment, array $lines): void
     {
@@ -219,7 +255,8 @@ final class RewardEngine
                     Repository::update('reward_awards', ['status' => 'earned', 'earned_at' => $line['achieved_on'] . ' 00:00:00'], ['id' => $row['id']]);
                     Audit::log('award.restored', 'vw_reward_awards', $row['id'], ['status' => 'cancelled'], ['status' => 'earned']);
                 }
-            } elseif ($row && $row['status'] === 'earned') {
+            } elseif ($row && $row['status'] === 'earned' && empty($row['delivered_at'])) {
+                // A reward already handed over is never cancelled by the system; Admin can cancel it.
                 Repository::update('reward_awards', ['status' => 'cancelled'], ['id' => $row['id']]);
                 Audit::log('award.cancelled', 'vw_reward_awards', $row['id'], ['status' => 'earned'], ['status' => 'cancelled'], null, 'Condition no longer met.');
             }
@@ -231,16 +268,18 @@ final class RewardEngine
         $this->write_awards($campaignId, $studioId, $studioId, $this->studio_lines($campaignId, $studioId));
     }
 
-    /** Re-check one advisor and the studio above them. */
+    /** Re-check one advisor and the studio above them. An inactive enrollment is frozen: nothing earned or cancelled. */
     public function sync_advisor(int $campaignId, int $advisorId): void
     {
         $e = Repository::enrollment_for($campaignId, $advisorId);
         if (!$e) {
             return;
         }
-        $lines = $this->advisor_lines($campaignId, $advisorId);
-        $this->refresh_enrollment($e, $lines);
-        $this->write_awards($campaignId, $advisorId, $e['studio_id'], $lines);
+        if ($e['status'] !== 'inactive') {
+            $lines = $this->advisor_lines($campaignId, $advisorId);
+            $this->refresh_enrollment($e, $lines);
+            $this->write_awards($campaignId, $advisorId, $e['studio_id'], $lines);
+        }
         $this->sync_studio($campaignId, $e['studio_id']);
     }
 
@@ -248,9 +287,11 @@ final class RewardEngine
     {
         $studios = [];
         foreach (Repository::enrollments($campaignId) as $e) {
-            $lines = $this->advisor_lines($campaignId, $e['advisor_id']);
-            $this->refresh_enrollment($e, $lines);
-            $this->write_awards($campaignId, $e['advisor_id'], $e['studio_id'], $lines);
+            if ($e['status'] !== 'inactive') {
+                $lines = $this->advisor_lines($campaignId, $e['advisor_id']);
+                $this->refresh_enrollment($e, $lines);
+                $this->write_awards($campaignId, $e['advisor_id'], $e['studio_id'], $lines);
+            }
             $studios[$e['studio_id']] = true;
         }
         foreach (array_keys($studios) as $studioId) {
