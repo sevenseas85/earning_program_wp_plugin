@@ -91,8 +91,12 @@ abstract class BaseController
 
     // ------------------------------------------------------------------ shared
 
-    /** The program named by campaign_id, else the default one. Draft and archived programs are Admin only. */
-    protected function campaign(?\WP_REST_Request $r = null): array|\WP_Error
+    /**
+     * The program named by campaign_id, else the default one. Draft and archived programs are Admin only.
+     *
+     * @return array|\WP_Error
+     */
+    protected function campaign(?\WP_REST_Request $r = null)
     {
         $id = $r ? (int) $r->get_param('campaign_id') : 0;
         $c  = $id ? Repository::campaign($id) : Repository::default_campaign();
