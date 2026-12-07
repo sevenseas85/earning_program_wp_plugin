@@ -22,3 +22,11 @@
 .vw-badge.completed{background:#d7f0dc;color:#0a5c1c}
 .vw-badge.expired{background:#e0e0e0}
 .vw-grid textarea{width:100%;margin-top:4px}
+.vw-fs{border:0;padding:0;margin:0;min-width:0}
+.vw-toolbar{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:1em 0}
+.vw-export{display:inline-block;margin:0}
+.vw-notify textarea{font-family:inherit}
+.vw-notify .vw-wide{grid-column:1/-1}
+.vw-ph code{cursor:pointer;margin:0 4px 4px 0;display:inline-block}
+.vw-badge.sent{background:#d7f0dc;color:#0a5c1c}
+.vw-badge.failed{background:#fcf0f1;color:#b32d2e}

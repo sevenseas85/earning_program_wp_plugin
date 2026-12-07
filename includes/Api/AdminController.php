@@ -6,21 +6,24 @@ use Vorwerk\Portal\Data\Repository;
 use Vorwerk\Portal\Engine\RewardEngine;
 use Vorwerk\Portal\Support\Util;
 
-/** wp-admin console API: campaign, rules, users, audit log. Every route requires vw_manage. */
+/** wp-admin console API: campaign, rules, users, audit log. Reads: Admin or Sale Admin. Writes: vw_manage. */
 final class AdminController extends BaseController
 {
-    private const ROLES = ['vw_admin', 'vw_studio_owner', 'vw_advisor'];
+    private const ROLES = ['vw_admin', 'vw_sale_admin', 'vw_studio_owner', 'vw_advisor'];
+    /** Staff roles work in wp-admin, which stays English. */
+    private const STAFF = ['vw_admin', 'vw_sale_admin'];
 
     public function register(): void
     {
-        $m = [$this, 'can_manage'];
-        $this->route('/admin/campaign', 'GET', [$this, 'show_campaign'], $m);
+        $m    = [$this, 'can_manage'];
+        $view = [$this, 'can_view_all'];
+        $this->route('/admin/campaign', 'GET', [$this, 'show_campaign'], $view);
         $this->route('/admin/campaign', 'PATCH', [$this, 'save_campaign'], $m);
         $this->route('/admin/rules/(?P<id>\d+)', 'PATCH', [$this, 'save_rule'], $m);
-        $this->route('/admin/users', 'GET', [$this, 'users'], $m);
+        $this->route('/admin/users', 'GET', [$this, 'users'], $view);
         $this->route('/admin/users', 'POST', [$this, 'create_user'], $m);
         $this->route('/admin/users/(?P<id>\d+)', 'PATCH', [$this, 'update_user'], $m);
-        $this->route('/admin/audit', 'GET', [$this, 'audit'], $m);
+        $this->route('/admin/audit', 'GET', [$this, 'audit'], $view);
     }
 
     // --------------------------------------------------------- campaign, rules
@@ -240,7 +243,7 @@ final class AdminController extends BaseController
 
         if ($role !== $p['role_type']) {
             (new \WP_User($p['wp_user_id']))->set_role($role);
-            update_user_meta($p['wp_user_id'], 'locale', $role === 'vw_admin' ? 'en_US' : '');
+            update_user_meta($p['wp_user_id'], 'locale', in_array($role, self::STAFF, true) ? 'en_US' : '');
         }
         if ($status === 'inactive' && $p['status'] !== 'inactive') {
             \WP_Session_Tokens::get_instance($p['wp_user_id'])->destroy_all();

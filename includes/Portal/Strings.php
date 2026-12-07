@@ -54,6 +54,13 @@ final class Strings
             'st_not_eligible'  => __('not eligible', 'vorwerk-earning-portal'),
             'st_not_enrolled'  => __('not enrolled', 'vorwerk-earning-portal'),
             'st_in_progress'   => __('in progress', 'vorwerk-earning-portal'),
+            'sale_admin'       => __('Sale Admin (view only)', 'vorwerk-earning-portal'),
+            'notifications_n'  => __('Notifications: %s unread', 'vorwerk-earning-portal'),
+            'email_sent'       => __('Email sent', 'vorwerk-earning-portal'),
+            'email_failed'     => __('Email failed', 'vorwerk-earning-portal'),
+            'export_enrollments' => __('Enrollments', 'vorwerk-earning-portal'),
+            'export_sales'     => __('Sales', 'vorwerk-earning-portal'),
+            'export_rewards'   => __('Rewards', 'vorwerk-earning-portal'),
         ];
     }
 }

@@ -5,8 +5,9 @@ use Vorwerk\Portal\Data\Repository;
 use Vorwerk\Portal\Support\Util;
 
 /**
- * Shared permissions and helpers. "Admin" = vw_manage capability. Portal users are identified by
- * their own wp_vw_profiles row; studio ids sent by a Studio Owner are never trusted.
+ * Shared permissions and helpers. "Admin" = vw_manage capability (may change data); "staff" = Admin or
+ * Sale Admin (vw_view_all, read-only, every studio). Portal users are identified by their own
+ * wp_vw_profiles row; studio ids sent by a Studio Owner are never trusted.
  */
 abstract class BaseController
 {
@@ -37,9 +38,16 @@ abstract class BaseController
 
     // ------------------------------------------------------------- identities
 
+    /** May change data. */
     protected function is_admin(): bool
     {
         return current_user_can('vw_manage');
+    }
+
+    /** May read every studio: Admin or Sale Admin. */
+    protected function sees_all(): bool
+    {
+        return current_user_can('vw_view_all');
     }
 
     /** Active Studio Owner / Advisor profile of the current user. */
@@ -61,7 +69,7 @@ abstract class BaseController
     /** May the current user see data of this advisor (given the studio it belongs to)? */
     protected function may_view(int $studioId, int $advisorId): bool
     {
-        if ($this->is_admin()) {
+        if ($this->sees_all()) {
             return true;
         }
         $me = $this->profile();
@@ -75,7 +83,13 @@ abstract class BaseController
 
     public function can_view()
     {
-        return ($this->is_admin() || $this->profile()) ? true : $this->auth_error();
+        return ($this->sees_all() || $this->profile()) ? true : $this->auth_error();
+    }
+
+    /** Read-only staff screens: Admin or Sale Admin. */
+    public function can_view_all()
+    {
+        return $this->sees_all() ? true : $this->auth_error();
     }
 
     /** Create actions: Admin or Studio Owner. */
@@ -92,7 +106,7 @@ abstract class BaseController
     // ------------------------------------------------------------------ shared
 
     /**
-     * The program named by campaign_id, else the default one. Draft and archived programs are Admin only.
+     * The program named by campaign_id, else the default one. Draft and archived programs are staff only.
      *
      * @return array|\WP_Error
      */
@@ -100,7 +114,7 @@ abstract class BaseController
     {
         $id = $r ? (int) $r->get_param('campaign_id') : 0;
         $c  = $id ? Repository::campaign($id) : Repository::default_campaign();
-        if ($c && !$this->is_admin() && in_array($c['status'], ['draft', 'archived'], true)) {
+        if ($c && !$this->sees_all() && in_array($c['status'], ['draft', 'archived'], true)) {
             $c = null;
         }
         return $c ?? $this->error('vw_campaign', 'No campaign is set up.', 404);
@@ -162,7 +176,7 @@ abstract class BaseController
             return $this->error('vw_email_taken', __('This email address is already registered.', 'vorwerk-earning-portal'), 409);
         }
         $code = strtoupper(sanitize_text_field($d['code'] ?? ''));
-        $code = $code !== '' ? $code : Repository::next_code(['vw_studio_owner' => 'STU', 'vw_admin' => 'ADM'][$d['role_type']] ?? 'ADV');
+        $code = $code !== '' ? $code : Repository::next_code(['vw_studio_owner' => 'STU', 'vw_admin' => 'ADM', 'vw_sale_admin' => 'SAL'][$d['role_type']] ?? 'ADV');
         if (strlen($code) > 50 || Repository::code_exists($code)) {
             return $this->error('vw_code', __('This advisor code is invalid or already in use.', 'vorwerk-earning-portal'), 409);
         }
@@ -178,7 +192,7 @@ abstract class BaseController
             return $this->error('vw_user', $uid->get_error_message());
         }
 
-        if ($d['role_type'] === 'vw_admin') {
+        if (in_array($d['role_type'], ['vw_admin', 'vw_sale_admin'], true)) {
             update_user_meta($uid, 'locale', 'en_US'); // wp-admin stays English
         }
 

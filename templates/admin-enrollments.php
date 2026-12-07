@@ -3,8 +3,9 @@ defined('ABSPATH') || exit;
 ?>
 <div class="wrap" x-data="vwEnrollments" x-cloak>
   <h1 class="wp-heading-inline">Enrollments</h1>
-  <button class="page-title-action" @click="add()">New enrollment</button>
+  <button class="page-title-action" x-show="!ro" @click="add()">New enrollment</button>
   <hr class="wp-header-end">
+  <?php if ($readonly) : ?><div class="notice notice-info inline"><p>Read-only access: you can view and export, but not change anything.</p></div><?php endif; ?>
   <div class="vw-ok" x-show="msg" x-text="msg"></div>
   <div class="vw-errs" x-show="err" x-text="err"></div>
   <?php require __DIR__ . '/admin-program.php'; ?>
@@ -44,29 +45,31 @@ defined('ABSPATH') || exit;
       <h2 x-text="'Edit: ' + edit.advisor.name"></h2>
       <p>
         <span class="vw-badge" :class="edit.status" x-text="edit.status"></span>
-        <button type="button" class="button" x-show="edit.status!=='inactive'" @click="setState('inactive')" :disabled="busy">Set inactive</button>
-        <button type="button" class="button" x-show="edit.status==='inactive'" @click="setState('active')" :disabled="busy">Reactivate</button>
+        <button type="button" class="button" x-show="!ro && edit.status!=='inactive'" @click="setState('inactive')" :disabled="busy">Set inactive</button>
+        <button type="button" class="button" x-show="!ro && edit.status==='inactive'" @click="setState('active')" :disabled="busy">Reactivate</button>
         <span class="description">An Advisor can join another program only after this enrollment is inactive.</span>
       </p>
       <p class="description">Name, email, phone and date of birth are edited under Users &amp; Hierarchy.</p>
       <form @submit.prevent="save()">
+        <fieldset class="vw-fs" :disabled="ro">
         <div class="vw-grid">
           <label>Enroll date<input type="date" x-model="edit.enroll_date" :max="edit.enroll_date_max" required></label>
           <label>Contract signing date<input type="date" x-model="edit.contract_signed_date" :max="today" required></label>
           <label x-show="edit.welcome_package_status==='not_eligible'">Welcome Package<input type="text" value="Not eligible" disabled></label>
           <label x-show="edit.welcome_package_status!=='not_eligible'">Welcome Package<select x-model="edit.welcome_package_status"><option value="pending">Pending</option><option value="sent">Sent</option></select></label>
           <label>Orientation<select x-model="edit.orientation_completed"><option value="0">Not completed</option><option value="1">Completed</option></select></label>
-          <label>Reason for this change<input type="text" x-model="edit.reason" maxlength="255" required></label>
+          <label x-show="!ro">Reason for this change<input type="text" x-model="edit.reason" maxlength="255" :required="!ro"></label>
         </div>
-        <p><button class="button button-primary" :disabled="busy">Save</button> <button type="button" class="button" @click="edit=null">Close</button></p>
+        </fieldset>
+        <p><button class="button button-primary" x-show="!ro" :disabled="busy">Save</button> <button type="button" class="button" @click="edit=null">Close</button></p>
       </form>
       <h3>Contract attachments</h3>
       <ul>
         <template x-for="f in edit.attachments" :key="f.id">
-          <li><a href="#" @click.prevent="download(edit.id, f)" x-text="f.name"></a> · <a href="#" class="vw-danger" @click.prevent="removeFile(f)">Delete</a></li>
+          <li><a href="#" @click.prevent="download(edit.id, f)" x-text="f.name"></a><span x-show="!ro"> · <a href="#" class="vw-danger" @click.prevent="removeFile(f)">Delete</a></span></li>
         </template>
       </ul>
-      <form @submit.prevent="addFiles($event)">
+      <form @submit.prevent="addFiles($event)" x-show="!ro">
         <input type="file" name="attachments" accept=".pdf,.jpg,.jpeg,.png" multiple required>
         <input type="text" name="reason" placeholder="Reason" maxlength="255" required>
         <button class="button" :disabled="busy">Add files</button>
@@ -75,7 +78,7 @@ defined('ABSPATH') || exit;
   </template>
 
   <div class="vw-card">
-    <p><input type="search" placeholder="Search Advisor, email, studio…" x-model="search"></p>
+    <div class="vw-toolbar"><input type="search" placeholder="Search Advisor, email, studio…" x-model="search"> <?php \Vorwerk\Portal\Admin\AdminPages::export_button('enrollments'); ?></div>
     <table class="widefat striped">
       <thead><tr><th>Advisor</th><th>Studio</th><th>Enrolled</th><th>Window ends</th><th>TM7</th><th>Welcome Package</th><th>Status</th><th>Files</th><th></th></tr></thead>
       <tbody>

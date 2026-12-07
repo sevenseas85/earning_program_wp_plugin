@@ -3,8 +3,9 @@ defined('ABSPATH') || exit;
 ?>
 <div class="wrap" x-data="vwUsers" x-cloak>
   <h1 class="wp-heading-inline">Users &amp; Hierarchy</h1>
-  <button class="page-title-action" @click="add()">Add user</button>
+  <button class="page-title-action" x-show="!ro" @click="add()">Add user</button>
   <hr class="wp-header-end">
+  <?php if ($readonly) : ?><div class="notice notice-info inline"><p>Read-only access: you can view and export, but not change anything.</p></div><?php endif; ?>
 
   <div class="vw-ok" x-show="msg" x-text="msg"></div>
 
@@ -15,7 +16,7 @@ defined('ABSPATH') || exit;
         <div class="vw-grid">
           <label>Role
             <select x-model="form.role_type">
-              <option value="vw_advisor">Advisor</option><option value="vw_studio_owner">Studio Owner</option><option value="vw_admin">Vorwerk Admin</option>
+              <option value="vw_advisor">Advisor</option><option value="vw_studio_owner">Studio Owner</option><option value="vw_admin">Vorwerk Admin</option><option value="vw_sale_admin">Sale Admin (read-only)</option>
             </select>
           </label>
           <label x-show="form.role_type==='vw_advisor'">Studio
@@ -46,13 +47,14 @@ defined('ABSPATH') || exit;
   </template>
 
   <div class="vw-card">
-    <p>
+    <div class="vw-toolbar">
       <input type="search" placeholder="Search name, email, code…" x-model="filter.search" @keydown.enter.prevent="load()">
       <select x-model="filter.role_type" @change="load()">
-        <option value="">All roles</option><option value="vw_studio_owner">Studio Owners</option><option value="vw_advisor">Advisors</option><option value="vw_admin">Admins</option>
+        <option value="">All roles</option><option value="vw_studio_owner">Studio Owners</option><option value="vw_advisor">Advisors</option><option value="vw_admin">Admins</option><option value="vw_sale_admin">Sale Admins</option>
       </select>
       <button class="button" @click="load()">Filter</button>
-    </p>
+      <?php \Vorwerk\Portal\Admin\AdminPages::export_button('users', false); ?>
+    </div>
     <table class="widefat striped">
       <thead><tr><th>Name</th><th>Role</th><th>Studio</th><th>Code</th><th>Email</th><th>Phone</th><th>Status</th><th></th></tr></thead>
       <tbody>
@@ -62,7 +64,7 @@ defined('ABSPATH') || exit;
             <td x-text="u.role_type==='vw_advisor' ? studioName(u.parent_studio_id) : '—'"></td>
             <td x-text="u.advisor_code"></td><td x-text="u.email"></td><td x-text="u.phone"></td>
             <td><span class="vw-badge" :class="u.status" x-text="u.status"></span></td>
-            <td><a href="#" @click.prevent="edit(u)">Edit</a></td>
+            <td><a href="#" x-show="!ro" @click.prevent="edit(u)">Edit</a></td>
           </tr>
         </template>
         <tr x-show="!users.length"><td colspan="8">No users found.</td></tr>

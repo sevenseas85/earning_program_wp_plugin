@@ -25,7 +25,7 @@ document.addEventListener('alpine:init', () => {
     today: '',
     tab: 'dashboard',
     viewerId: '',
-    studioId: '', // Admin only: the Studio being worked on
+    studioId: '', // Admin / Sale Admin: the Studio being looked at
     reason: '',   // Admin only: override reason
     campaignId: '', // program being viewed
     available: [],  // own Advisors who may join the program chosen on the enroll form
@@ -42,6 +42,12 @@ document.addEventListener('alpine:init', () => {
     sale: blankSale(),
     saleReview: null,
     formErr: '',
+
+    unread: 0,      // notification badge
+    notes: [],      // notifications loaded in the Notifications tab
+    notesTotal: 0,
+    notesPage: 1,
+    poll: null,
 
     // ------------------------------------------------------------ language
     /** Translated text from PHP; %s placeholders are filled in order. */
@@ -87,15 +93,20 @@ document.addEventListener('alpine:init', () => {
     vnd(v) { return new Intl.NumberFormat('vi-VN').format(v || 0) + ' VND'; },
     mmss(s) { s = Math.max(0, s); return String(Math.floor(s / 60)).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0'); },
     get isOwner() { return !!(this.me && this.me.profile && this.me.profile.role_type === 'vw_studio_owner'); },
+    /** Vorwerk Admin: may enroll and record sales for any Studio. */
     get isAdmin() { return !!(this.me && this.me.is_admin); },
+    /** Admin or Sale Admin (read-only): sees every Studio. */
+    get isStaff() { return !!(this.me && this.me.is_staff); },
     /** May enroll and record sales: a Studio Owner, or an Admin who has chosen a Studio. */
     get canWrite() { return this.isOwner || (this.isAdmin && !!this.studioId); },
+    /** May see a whole Studio (team view, records): its owner, or staff who have chosen it. */
+    get canRead() { return this.isOwner || (this.isStaff && !!this.studioId); },
     get campaigns() { return (this.me && this.me.campaigns) || []; },
     get campaign() { return this.campaigns.find(c => String(c.id) === String(this.campaignId)) || null; },
     /** Query string for the program and, for Admin, the chosen Studio (Studio Owners are scoped by the server). */
     query(extra = {}) {
       const p = new URLSearchParams({ campaign_id: this.campaignId, ...extra });
-      if (this.isAdmin && this.studioId) p.set('studio_id', this.studioId);
+      if (this.isStaff && this.studioId) p.set('studio_id', this.studioId);
       return '?' + p.toString();
     },
     /** Own Advisors who are active and have a live enrollment. */
@@ -171,10 +182,13 @@ document.addEventListener('alpine:init', () => {
         this.campaignId = this.me.campaign ? String(this.me.campaign.id) : '';
         await this.fetchDashboard();
       });
+      this.refreshUnread();
+      // Keep the bell current while the page is open (only when the tab is visible).
+      this.poll = setInterval(() => { if (!document.hidden) this.refreshUnread(); }, 60000);
     },
 
     async fetchDashboard() {
-      if (this.isAdmin && !this.studioId) { this.dash = null; return; }
+      if (this.isStaff && !this.studioId) { this.dash = null; return; }
       const q = this.query(this.viewerId ? { advisor_id: this.viewerId } : {});
       this.dash = await this.api('GET', 'dashboard' + q);
       if (this.dash.view === 'studio') this.team = this.dash.advisors;
@@ -222,7 +236,34 @@ document.addEventListener('alpine:init', () => {
         if (!this.enroll.campaign_id) this.enroll.campaign_id = this.campaignId;
         await this.loadAvailable();
       }
+      if (t === 'notifications') await this.loadNotes(false);
     },
+
+    // --------------------------------------------------------- notifications
+    async refreshUnread() {
+      try { this.unread = (await this.api('GET', 'notifications?count_only=1')).unread; } catch (e) { /* keep the old count */ }
+    },
+    /** Load the first (or next) page; what was unread is shown as new and then marked read. */
+    loadNotes(more) {
+      return this.run(async () => {
+        this.notesPage = more ? this.notesPage + 1 : 1;
+        const d = await this.api('GET', 'notifications?per_page=20&page=' + this.notesPage);
+        const items = d.items.map(n => ({ ...n, fresh: !n.read }));
+        this.notes = more ? this.notes.concat(items) : items;
+        this.notesTotal = d.total;
+        this.unread = d.unread;
+        const ids = items.filter(n => n.fresh).map(n => n.id);
+        if (ids.length) this.unread = (await this.api('POST', 'notifications/read', { ids })).unread;
+      });
+    },
+    markAllRead() {
+      return this.run(async () => {
+        this.unread = (await this.api('POST', 'notifications/read', { all: true })).unread;
+        this.notes.forEach(n => { n.fresh = false; });
+      });
+    },
+    /** 2026-12-07 14:05:00 -> 07/12/2026 14:05 */
+    when(dt) { return dt ? this.d(dt) + ' ' + String(dt).slice(11, 16) : ''; },
 
     // ------------------------------------------------------ returning Advisor
     loadAvailable() {

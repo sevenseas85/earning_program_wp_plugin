@@ -12,8 +12,8 @@ defined('ABSPATH') || exit;
           <span x-text="isOwner ? t('studio_owner') : t('advisor')"></span> ·
           <span x-text="me && me.profile && me.profile.advisor_code"></span>
         </p>
-        <p class="muted" x-show="isAdmin">
-          <span x-text="me && me.name"></span> · <span x-text="t('vorwerk_admin')"></span> ·
+        <p class="muted" x-show="isStaff">
+          <span x-text="me && me.name"></span> · <span x-text="isAdmin ? t('vorwerk_admin') : t('sale_admin')"></span> ·
           <a :href="cfg.adminUrl"><?php esc_html_e('Go to WordPress admin', 'vorwerk-earning-portal'); ?></a>
         </p>
         <p class="muted" x-show="campaign">
@@ -21,13 +21,19 @@ defined('ABSPATH') || exit;
           <span x-text="campaign && (d(campaign.start_date) + ' → ' + d(campaign.end_date))"></span>
         </p>
       </div>
-      <button type="button" class="button-primary" @click="logout"><?php esc_html_e('Sign out', 'vorwerk-earning-portal'); ?></button>
+      <div class="head-actions">
+        <button type="button" class="bell" :class="unread && 'bell-on'" @click="openTab('notifications')" :aria-label="t('notifications_n', unread)">
+          <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false"><path fill="currentColor" d="M12 22a2.5 2.5 0 0 0 2.45-2h-4.9A2.5 2.5 0 0 0 12 22Zm7-6V11a7 7 0 0 0-5.5-6.84V3.5a1.5 1.5 0 0 0-3 0v.66A7 7 0 0 0 5 11v5l-2 2v1h18v-1l-2-2Z"/></svg>
+          <span class="bell-count" x-show="unread" x-text="unread > 99 ? '99+' : unread"></span>
+        </button>
+        <button type="button" class="button-primary" @click="logout"><?php esc_html_e('Sign out', 'vorwerk-earning-portal'); ?></button>
+      </div>
     </div>
 
     <p class="msg-error" x-show="error" x-text="error" role="alert"></p>
     <p class="msg-ok" x-show="done" x-text="done" role="status"></p>
 
-    <div class="controls" x-show="isAdmin">
+    <div class="controls" x-show="isStaff">
       <label class="field">Studio
         <select class="input" x-model="studioId" @change="changeStudio" :disabled="busy">
           <option value="">— <?php esc_html_e('choose a Studio', 'vorwerk-earning-portal'); ?> —</option>
@@ -35,14 +41,17 @@ defined('ABSPATH') || exit;
         </select>
       </label>
     </div>
-    <p class="notice" x-show="isAdmin && !studioId && me && me.studios.length"><?php esc_html_e('Choose a Studio to start.', 'vorwerk-earning-portal'); ?></p>
+    <p class="notice" x-show="isStaff && !studioId && tab==='dashboard' && me && me.studios.length"><?php esc_html_e('Choose a Studio to start.', 'vorwerk-earning-portal'); ?></p>
     <p class="notice" x-show="isAdmin && me && !me.studios.length"><?php esc_html_e('There are no Studio Owners yet. Add one in wp-admin.', 'vorwerk-earning-portal'); ?></p>
 
-    <div class="tabs" x-show="canWrite">
+    <div class="tabs">
       <button type="button" class="tab" :class="tab==='dashboard' && 'tab-on'" @click="openTab('dashboard')"><?php esc_html_e('Dashboard', 'vorwerk-earning-portal'); ?></button>
-      <button type="button" class="tab" :class="tab==='enroll' && 'tab-on'" @click="openTab('enroll')"><?php esc_html_e('Enroll Advisor', 'vorwerk-earning-portal'); ?></button>
-      <button type="button" class="tab" :class="tab==='sale' && 'tab-on'" @click="openTab('sale')"><?php esc_html_e('Add sales', 'vorwerk-earning-portal'); ?></button>
-      <button type="button" class="tab" :class="tab==='records' && 'tab-on'" @click="openTab('records')"><?php esc_html_e('Records', 'vorwerk-earning-portal'); ?></button>
+      <button type="button" class="tab" x-show="canWrite" :class="tab==='enroll' && 'tab-on'" @click="openTab('enroll')"><?php esc_html_e('Enroll Advisor', 'vorwerk-earning-portal'); ?></button>
+      <button type="button" class="tab" x-show="canWrite" :class="tab==='sale' && 'tab-on'" @click="openTab('sale')"><?php esc_html_e('Add sales', 'vorwerk-earning-portal'); ?></button>
+      <button type="button" class="tab" x-show="canRead" :class="tab==='records' && 'tab-on'" @click="openTab('records')"><?php esc_html_e('Records', 'vorwerk-earning-portal'); ?></button>
+      <button type="button" class="tab" :class="tab==='notifications' && 'tab-on'" @click="openTab('notifications')">
+        <?php esc_html_e('Notifications', 'vorwerk-earning-portal'); ?><span class="tab-count" x-show="unread" x-text="unread > 99 ? '99+' : unread"></span>
+      </button>
     </div>
 
     <div class="controls" x-show="campaigns.length > 1 && (tab==='dashboard' || tab==='records')">
@@ -53,10 +62,10 @@ defined('ABSPATH') || exit;
       </label>
     </div>
 
-    <div class="controls" x-show="canWrite && tab==='dashboard'">
+    <div class="controls" x-show="canRead && tab==='dashboard'">
       <label class="field"><?php esc_html_e('View as', 'vorwerk-earning-portal'); ?>
         <select class="input" x-model="viewerId" @change="loadDashboard()">
-          <option value="" x-text="isAdmin ? t('studio_overview') : t('my_overview')"></option>
+          <option value="" x-text="isStaff ? t('studio_overview') : t('my_overview')"></option>
           <template x-for="a in team" :key="a.id"><option :value="a.id" x-text="a.name + ' · ' + a.code"></option></template>
         </select>
       </label>
@@ -328,7 +337,20 @@ defined('ABSPATH') || exit;
     </div>
 
     <!-- ===================== records (read only) ===================== -->
-    <div class="stack" x-show="tab==='records' && canWrite">
+    <div class="stack" x-show="tab==='records' && canRead">
+      <div class="export-row" x-show="cfg.export">
+        <span class="muted"><?php esc_html_e('Download as CSV:', 'vorwerk-earning-portal'); ?></span>
+        <template x-for="ds in ['enrollments', 'sales', 'rewards']" :key="ds">
+          <form method="post" :action="cfg.export && cfg.export.url">
+            <input type="hidden" name="action" :value="cfg.export && cfg.export.action">
+            <input type="hidden" name="_wpnonce" :value="cfg.export && cfg.export.nonce">
+            <input type="hidden" name="dataset" :value="ds">
+            <input type="hidden" name="campaign_id" :value="campaignId">
+            <input type="hidden" name="studio_id" :value="studioId">
+            <button type="submit" class="link-button" x-text="t('export_' + ds)"></button>
+          </form>
+        </template>
+      </div>
       <div class="card">
         <h3><?php esc_html_e('Enrollments', 'vorwerk-earning-portal'); ?></h3>
         <div class="table-wrap">
@@ -364,6 +386,35 @@ defined('ABSPATH') || exit;
               <tr x-show="!sales.length"><td colspan="5" class="muted"><?php esc_html_e('No sales recorded yet.', 'vorwerk-earning-portal'); ?></td></tr>
             </tbody>
           </table>
+        </div>
+      </div>
+    </div>
+    <!-- ===================== notifications ===================== -->
+    <div class="stack" x-show="tab==='notifications'">
+      <div class="card">
+        <div class="card-head">
+          <h3><?php esc_html_e('Notifications', 'vorwerk-earning-portal'); ?></h3>
+          <button type="button" class="link-button" x-show="unread" @click="markAllRead()" :disabled="busy"><?php esc_html_e('Mark all as read', 'vorwerk-earning-portal'); ?></button>
+        </div>
+        <ul class="notes">
+          <template x-for="n in notes" :key="n.id">
+            <li class="note" :class="n.fresh && 'note-new'">
+              <span class="note-icon" x-text="n.event==='reward.earned' ? '🎁' : '📝'" aria-hidden="true"></span>
+              <div class="note-text">
+                <p class="note-title"><strong x-text="n.title"></strong> <span class="badge" x-show="n.fresh"><?php esc_html_e('New', 'vorwerk-earning-portal'); ?></span></p>
+                <p x-text="n.body"></p>
+                <p class="muted">
+                  <span x-text="when(n.created_at)"></span>
+                  <span class="badge" :class="n.email_status!=='sent' && 'badge-off'" x-show="n.email_status && n.email_status!=='off'"
+                        x-text="n.email_status==='sent' ? t('email_sent') : t('email_failed')"></span>
+                </p>
+              </div>
+            </li>
+          </template>
+        </ul>
+        <p class="muted" x-show="!notes.length && !busy"><?php esc_html_e('No notifications yet.', 'vorwerk-earning-portal'); ?></p>
+        <div class="form-row" x-show="notes.length < notesTotal">
+          <button type="button" class="link-button" @click="loadNotes(true)" :disabled="busy"><?php esc_html_e('Show older', 'vorwerk-earning-portal'); ?></button>
         </div>
       </div>
     </div>

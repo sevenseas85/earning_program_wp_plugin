@@ -13,6 +13,7 @@ final class Router
             (new SalesController())->register();
             (new DashboardController())->register();
             (new AdminController())->register();
+            (new NotificationController())->register();
         });
     }
 }

@@ -24,7 +24,7 @@ final class Schema
         $tables = [
             'profiles' => "  id bigint(20) unsigned NOT NULL AUTO_INCREMENT,
   wp_user_id bigint(20) unsigned NOT NULL,
-  role_type enum('vw_admin','vw_studio_owner','vw_advisor') NOT NULL DEFAULT 'vw_advisor',
+  role_type enum('vw_admin','vw_studio_owner','vw_advisor','vw_sale_admin') NOT NULL DEFAULT 'vw_advisor',
   parent_studio_id bigint(20) unsigned DEFAULT NULL,
   advisor_code varchar(50) DEFAULT NULL,
   first_name varchar(80) NOT NULL,
@@ -177,6 +177,28 @@ final class Schema
   PRIMARY KEY  (id),
   KEY idx_target (target_table,record_id),
   KEY idx_user_time (user_id,created_at)",
+
+            // 2.6.0: what happened (new enrollment, reward earned) and whether the email went out.
+            'notifications' => "  id bigint(20) unsigned NOT NULL AUTO_INCREMENT,
+  event varchar(40) NOT NULL,
+  campaign_id bigint(20) unsigned DEFAULT NULL,
+  studio_id bigint(20) unsigned DEFAULT NULL,
+  profile_id bigint(20) unsigned DEFAULT NULL,
+  record_id bigint(20) unsigned NOT NULL DEFAULT 0,
+  title varchar(255) NOT NULL,
+  body text NOT NULL,
+  email_status enum('sent','failed','off') NOT NULL DEFAULT 'off',
+  email_to text DEFAULT NULL,
+  created_at {$ts},
+  PRIMARY KEY  (id),
+  UNIQUE KEY idx_event_record (event,record_id),
+  KEY idx_studio (studio_id,id),
+  KEY idx_profile (profile_id,id)",
+
+            'notification_reads' => "  user_id bigint(20) unsigned NOT NULL,
+  notification_id bigint(20) unsigned NOT NULL,
+  read_at {$ts},
+  PRIMARY KEY  (user_id,notification_id)",
         ];
 
         foreach ($tables as $name => $body) {
@@ -184,7 +206,7 @@ final class Schema
         }
     }
 
-    /** True when the columns added in 2.4.0 exist, so a failed upgrade is retried rather than recorded. */
+    /** True when the columns added in 2.4.0 and 2.6.0 exist, so a failed upgrade is retried rather than recorded. */
     public static function ready(): bool
     {
         global $wpdb;
@@ -195,7 +217,10 @@ final class Schema
 
         return $has('campaigns', 'enroll_period_strict') !== null
             && $has('campaign_enrollments', 'welcome_excluded') !== null
-            && strpos((string) $has('campaign_enrollments', 'status'), "'inactive'") !== false;
+            && strpos((string) $has('campaign_enrollments', 'status'), "'inactive'") !== false
+            && strpos((string) $has('profiles', 'role_type'), "'vw_sale_admin'") !== false
+            && $has('notifications', 'email_status') !== null
+            && $has('notification_reads', 'read_at') !== null;
     }
 
     /** Welcome Packages marked "sent" before delivery was tracked on the award (idempotent). */

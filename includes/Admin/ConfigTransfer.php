@@ -4,6 +4,7 @@ namespace Vorwerk\Portal\Admin;
 use Vorwerk\Portal\Data\Audit;
 use Vorwerk\Portal\Data\Repository;
 use Vorwerk\Portal\Engine\RewardEngine;
+use Vorwerk\Portal\Notify\Notifier;
 use Vorwerk\Portal\Support\Util;
 
 /**
@@ -58,7 +59,8 @@ final class ConfigTransfer
     ];
 
     /** Settings (wp_options) carried in the file. */
-    private const SETTINGS = ['serial_pattern' => 'vw_ep_serial_pattern'];
+    /** Settings (wp_options) carried in the file. "notify" = email templates and recipient lists. */
+    private const SETTINGS = ['serial_pattern' => 'vw_ep_serial_pattern', 'notify' => Notifier::OPTION];
 
     public static function hooks(): void
     {
@@ -119,7 +121,7 @@ final class ConfigTransfer
         foreach (self::SETTINGS as $key => $option) {
             $value = get_option($option, null);
             if ($value !== null && $value !== false) {
-                $settings[$key] = (string) $value;
+                $settings[$key] = is_array($value) ? $value : (string) $value;
             }
         }
         return [
@@ -228,7 +230,16 @@ final class ConfigTransfer
             if (!isset($data['settings'][$key])) {
                 continue;
             }
-            $value = (string) $data['settings'][$key];
+            if ($key === 'notify') {
+                [$value, $bad] = Notifier::sanitize($data['settings'][$key]);
+                if ($bad) {
+                    $errors[] = 'Settings, notifications: ' . implode(' ', $bad);
+                    continue;
+                }
+                $settings[$key] = $value;
+                continue;
+            }
+            $value = is_scalar($data['settings'][$key]) ? (string) $data['settings'][$key] : '';
             if ($key === 'serial_pattern' && @preg_match($value, '') === false) {
                 $errors[] = 'Settings: the serial number pattern is not a valid regular expression.';
                 continue;

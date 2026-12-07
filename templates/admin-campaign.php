@@ -3,6 +3,7 @@ defined('ABSPATH') || exit;
 ?>
 <div class="wrap" x-data="vwCampaign" x-cloak>
   <h1>Campaign &amp; Rules</h1>
+  <?php if ($readonly) : ?><div class="notice notice-info inline"><p>Read-only access: you can view and export, but not change anything.</p></div><?php endif; ?>
   <div class="vw-ok" x-show="msg" x-text="msg"></div>
   <div class="vw-errs" x-show="err" x-text="err"></div>
   <?php require __DIR__ . '/admin-program.php'; ?>
@@ -10,6 +11,7 @@ defined('ABSPATH') || exit;
   <template x-if="form">
     <form class="vw-card" @submit.prevent="save()">
       <h2><span x-text="form.code"></span></h2>
+      <fieldset class="vw-fs" :disabled="ro">
       <div class="vw-grid">
         <label>Name<input type="text" x-model="form.name" required></label>
         <label>Program start<input type="date" x-model="form.start_date" required></label>
@@ -17,7 +19,8 @@ defined('ABSPATH') || exit;
         <label>Lock date <small>(Studio Owner entry stops)</small><input type="date" x-model="form.lock_date" required></label>
         <label>Status<select x-model="form.status"><option value="draft">Draft</option><option value="active">Active</option><option value="locked">Locked</option><option value="archived">Archived</option></select></label>
       </div>
-      <p><button class="button button-primary" :disabled="busy">Save campaign</button></p>
+      <p x-show="!ro"><button class="button button-primary" :disabled="busy">Save campaign</button></p>
+      </fieldset>
     </form>
   </template>
 
@@ -26,6 +29,7 @@ defined('ABSPATH') || exit;
       <h2><span x-text="r.rule_label"></span> <span class="vw-badge" :class="r.is_active ? 'active' : 'archived'" x-text="r.is_active ? 'active' : 'inactive'"></span></h2>
       <p class="description" x-text="(r.target_role==='advisor' ? 'Advisor' : 'Studio Owner') + ' · ' + r.metric_basis.replaceAll('_',' ') + ' · ' + r.reward_category.replaceAll('_',' ') + ' · funded by ' + (r.reward_funded_by==='vvn' ? 'Vorwerk Vietnam' : 'Studio Owner')"></p>
       <p class="description" x-show="r.metric_basis==='enrollment'" x-text="'Welcome gifts earned so far: ' + welcomeCount + ' (one per eligible enrollment, no limit)'"></p>
+      <fieldset class="vw-fs" :disabled="ro">
       <div class="vw-grid">
         <label>Label<input type="text" x-model="r.rule_label" maxlength="150" required></label>
         <label>Reward / gift name<input type="text" x-model="r.reward_item_name" maxlength="150"></label>
@@ -39,7 +43,8 @@ defined('ABSPATH') || exit;
         <label x-show="r.metric_basis==='active_advisors_count'">Fixed window to<input type="date" x-model="r.fixed_window_end"></label>
       </div>
       <p><label><input type="checkbox" :checked="!!r.is_active" @change="r.is_active = $event.target.checked ? 1 : 0"> Active</label></p>
-      <p><button class="button" :disabled="busy">Save rule</button></p>
+      <p x-show="!ro"><button class="button" :disabled="busy">Save rule</button></p>
+      </fieldset>
     </form>
   </template>
 </div>

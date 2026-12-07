@@ -13,14 +13,14 @@ final class DashboardController extends BaseController
     {
         $this->route('/portal/me', 'GET', [$this, 'me'], [$this, 'can_view']);
         $this->route('/dashboard', 'GET', [$this, 'dashboard'], [$this, 'can_view_subject']);
-        $this->route('/reward-awards', 'GET', [$this, 'awards'], [$this, 'can_manage']);
+        $this->route('/reward-awards', 'GET', [$this, 'awards'], [$this, 'can_view_all']);
         $this->route('/reward-awards/(?P<id>\d+)', 'PATCH', [$this, 'cancel'], [$this, 'can_manage']);
         $this->route('/reward-awards/(?P<id>\d+)/delivery', 'PATCH', [$this, 'delivery'], [$this, 'can_manage']);
     }
 
     public function can_view_subject(\WP_REST_Request $r)
     {
-        if ($this->is_admin()) {
+        if ($this->sees_all()) {
             return true;
         }
         $me = $this->profile();
@@ -49,9 +49,10 @@ final class DashboardController extends BaseController
         }
         return rest_ensure_response([
             'profile'  => $me ? $this->public_profile($me) : null,
-            'is_admin' => $this->is_admin(),
+            'is_admin' => $this->is_admin(),   // may enroll and record sales for any studio
+            'is_staff' => $this->sees_all(),   // Admin or Sale Admin: sees every studio
             'name'     => wp_get_current_user()->display_name,
-            'studios'  => $this->is_admin()
+            'studios'  => $this->sees_all()
                 ? array_values(array_map(
                     static fn($s) => ['id' => $s['id'], 'name' => $s['full_name'], 'code' => $s['advisor_code']],
                     array_filter(Repository::profiles(['role_type' => 'vw_studio_owner']), static fn($s) => $s['status'] === 'active')
@@ -192,7 +193,7 @@ final class DashboardController extends BaseController
         }
         $status = (string) $r->get_param('status');
         $status = in_array($status, ['earned', 'cancelled'], true) ? $status : null;
-        // Delivery is Admin only, so it stays out of award_public(), which the portal dashboard shares.
+        // Delivery is staff only, so it stays out of award_public(), which the portal dashboard shares.
         return rest_ensure_response(array_map(fn($a) => $this->award_public($a) + [
             'delivered_at' => $a['delivered_at'], 'delivery_note' => (string) $a['delivery_note'],
         ], Repository::awards($campaign['id'], null, null, $status)));

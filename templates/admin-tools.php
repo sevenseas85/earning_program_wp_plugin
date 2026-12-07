@@ -57,7 +57,7 @@ $labels  = [
         <p><label><input type="checkbox" name="keep_status" value="1"> Keep status from the file (otherwise new programs are Draft and replaced programs keep this site's status)</label></p>
         <?php if ($pending['settings']) : ?>
           <p><label><input type="checkbox" name="settings" value="1" checked> Also import settings
-            (<?php echo esc_html(implode(', ', array_map(static function ($k, $v) { return $k . ': ' . $v; }, array_keys($pending['settings']), $pending['settings']))); ?>)</label></p>
+            (<?php echo esc_html(implode(', ', array_map(static function ($k, $v) { return $k . ': ' . (is_array($v) ? 'email templates and recipients' : $v); }, array_keys($pending['settings']), $pending['settings']))); ?>)</label></p>
         <?php endif; ?>
         <p>
           <button type="submit" class="button button-primary" name="action" value="vw_ep_import_confirm">Import</button>
@@ -68,7 +68,7 @@ $labels  = [
   <?php else : ?>
     <div class="vw-card">
       <h2>Export configuration</h2>
-      <p>Downloads programs, their reward rules and settings as a JSON file for another site. People, enrollments, sales, rewards and contract files are not included.</p>
+      <p>Downloads programs, their reward rules and settings (serial number pattern, notification email templates and recipients) as a JSON file for another site. People, enrollments, sales, rewards and contract files are not included.</p>
       <form method="post" action="<?php echo esc_url($post); ?>">
         <?php wp_nonce_field('vw_ep_export'); ?>
         <input type="hidden" name="action" value="vw_ep_export">

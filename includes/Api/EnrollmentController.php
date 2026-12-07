@@ -4,6 +4,7 @@ namespace Vorwerk\Portal\Api;
 use Vorwerk\Portal\Data\Audit;
 use Vorwerk\Portal\Data\Repository;
 use Vorwerk\Portal\Engine\RewardEngine;
+use Vorwerk\Portal\Notify\Notifier;
 use Vorwerk\Portal\Support\PrivateFiles;
 use Vorwerk\Portal\Support\Util;
 
@@ -26,17 +27,17 @@ final class EnrollmentController extends BaseController
 
     public function can_view_one(\WP_REST_Request $r)
     {
-        if ($this->is_admin()) {
+        if ($this->sees_all()) {
             return true;
         }
         $e = Repository::enrollment((int) $r['id']);
         return ($e && $this->may_view($e['studio_id'], $e['advisor_id'])) ? true : $this->auth_error();
     }
 
-    /** Contracts: Admin, or the Studio Owner of that studio. Never the Advisor. */
+    /** Contracts: Admin / Sale Admin, or the Studio Owner of that studio. Never the Advisor. */
     public function can_download(\WP_REST_Request $r)
     {
-        if ($this->is_admin()) {
+        if ($this->sees_all()) {
             return true;
         }
         $me = $this->owner();
@@ -78,7 +79,7 @@ final class EnrollmentController extends BaseController
         $studio  = null;
         $advisor = null;
         $files   = true;
-        if ($this->is_admin()) {
+        if ($this->sees_all()) {
             $studio = (int) $r->get_param('studio_id') ?: null;
         } else {
             $me = $this->profile();
@@ -103,7 +104,7 @@ final class EnrollmentController extends BaseController
             return $this->error('vw_not_found', 'Enrollment not found.', 404);
         }
         $me = $this->profile();
-        return rest_ensure_response($this->present($e, $this->is_admin() || ($me && $me['role_type'] === 'vw_studio_owner')));
+        return rest_ensure_response($this->present($e, $this->sees_all() || ($me && $me['role_type'] === 'vw_studio_owner')));
     }
 
     // ------------------------------------------------------------------ create
@@ -291,20 +292,8 @@ final class EnrollmentController extends BaseController
         if ($newUserId) {
             wp_new_user_notification($newUserId, null, 'user'); // "set your password" link
         }
-        // Vietnamese (site language) even when an English-speaking Admin creates the enrollment.
-        switch_to_locale(get_locale());
-        $eligible = RewardEngine::welcome_status(Repository::enrollment($enrollmentId), Repository::rules($campaign['id'], false)) !== 'not_eligible';
-        wp_mail(
-            get_option('admin_email'),
-            $eligible ? __('New Advisor enrollment: Welcome Package pending', 'vorwerk-earning-portal') : __('New Advisor enrollment', 'vorwerk-earning-portal'),
-            sprintf(
-                $eligible
-                    ? __("%1\$s was enrolled on %2\$s by studio %3\$s.\nWelcome Package status: pending.", 'vorwerk-earning-portal')
-                    : __("%1\$s was enrolled on %2\$s by studio %3\$s.\nWelcome Package: not eligible.", 'vorwerk-earning-portal'),
-                self::full_name($d['first_name'], $d['last_name']), \Vorwerk\Portal\Support\Util::human_date($d['enroll_date']), $studio['full_name']
-            ) . "\n\n" . admin_url('admin.php?page=vw-enrollments')
-        );
-        restore_previous_locale();
+        // Feed entry + email (Vorwerk Earning -> Notifications), in the site language.
+        Notifier::enrollment($enrollmentId);
         (new RewardEngine())->sync_advisor($campaign['id'], $advisorId);
 
         return rest_ensure_response($this->present(Repository::enrollment($enrollmentId), true) + ['warnings' => $warnings]);

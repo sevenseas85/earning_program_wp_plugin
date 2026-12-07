@@ -32,6 +32,7 @@
   /** Shared busy / error / success handling. */
   const base = () => ({
     msg: '', err: '', busy: false, today: cfg.today,
+    ro: !cfg.canManage, // Sale Admin: view and export only
     programs: cfg.campaigns, campaignId: savedProgram(),
     /** Adds the chosen program to an API path. */
     scoped(path) { return path + (path.includes('?') ? '&' : '?') + 'campaign_id=' + this.campaignId; },
@@ -73,7 +74,7 @@
       reload() { return this.load(); },
       async load() {
         this.list = await api('GET', this.scoped('enrollments'));
-        this.unenrolled = await api('GET', this.scoped('enrollments/available'));
+        this.unenrolled = this.ro ? [] : await api('GET', this.scoped('enrollments/available'));
         this.studios = (await api('GET', 'admin/users')).studios;
       },
       get filtered() { return this.list.filter((e) => matches(this.search, e.advisor.name, e.advisor.email, e.studio_name)); },
@@ -258,6 +259,40 @@
           this.form = null;
           await this.load();
         }, 'Saved.');
+      },
+    })));
+
+    // -------------------------------------------------------- notifications
+    Alpine.data('vwNotifications', component(() => ({
+      events: [{ key: 'enrollment.new', label: 'New enrollment' }, { key: 'reward.earned', label: 'Reward earned' }],
+      settings: null, placeholders: {}, log: [], total: 0, page: 1, perPage: 20,
+      async init() { await this.run(async () => { await this.loadSettings(); await this.loadLog(); }); },
+      async loadSettings() {
+        const d = await api('GET', 'admin/notify');
+        this.settings = d.settings; this.placeholders = d.placeholders;
+      },
+      async loadLog() {
+        const d = await api('GET', 'notifications?page=' + this.page + '&per_page=' + this.perPage);
+        this.log = d.items; this.total = d.total; this.perPage = d.per_page;
+      },
+      get pages() { return Math.max(1, Math.ceil(this.total / this.perPage)); },
+      go(p) { this.page = Math.min(this.pages, Math.max(1, p)); return this.run(() => this.loadLog()); },
+      labelOf(key) { const e = this.events.find((x) => x.key === key); return e ? e.label : key; },
+      save() {
+        return this.run(async () => {
+          const d = await api('PUT', 'admin/notify', { settings: this.settings });
+          this.settings = d.settings;
+        }, 'Notification settings saved.');
+      },
+      test(key) {
+        let sentTo = '';
+        return this.run(async () => {
+          const d = await api('POST', 'admin/notify/test', { event: key, template: this.settings[key] });
+          sentTo = d.sent_to.join(', ');
+        }, 'Test email sent.').then(() => { if (sentTo && this.msg) this.msg = 'Test email sent to ' + sentTo + '.'; });
+      },
+      copy(code) {
+        try { navigator.clipboard.writeText(code); this.msg = code + ' copied.'; } catch (e) { /* clipboard blocked */ }
       },
     })));
 

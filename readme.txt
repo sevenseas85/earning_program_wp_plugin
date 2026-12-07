@@ -3,7 +3,7 @@ Tags: earning, rewards, sales, enrollment
 Requires at least: 5.8
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 2.5.1
+Stable tag: 2.6.0
 License: GPLv2 or later
 
 Studio Owner / Advisor Earning Programs (TM7): enrollment, serial-number sales, rewards, email-OTP login.
@@ -23,6 +23,11 @@ Requirements: WordPress 5.8+, PHP 7.4+, MySQL 5.6.5+ or MariaDB 10.0+ (InnoDB).
 Later versions appear under Dashboard → Updates like any other plugin, and the auto-update toggle works.
 
 == Changelog ==
+
+= 2.6.0 =
+* Notifications: every new enrollment and reward earned appears in a new Notifications tab in the portal (bell with unread count). Studio Owners see their studio, Advisors their own, Admins and Sale Admins everything.
+* Email templates: Vorwerk Earning -> Notifications sets, per event, whether an email is sent, to which addresses, and its subject and message (placeholders, test email). Included in config Import / Export.
+* New role Sale Admin: read-only access to every studio in wp-admin and the portal, plus CSV export of enrollments, sales, rewards, users and the audit log.
 
 = 2.5.1 =
 * Fix: plugin failed to load on PHP 7.4 (union return type).

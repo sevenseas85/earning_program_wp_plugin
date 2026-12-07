@@ -5,11 +5,12 @@ defined('ABSPATH') || exit;
   <h1 class="wp-heading-inline">Audit Log</h1>
   <hr class="wp-header-end">
   <div class="vw-card">
-    <p>
+    <div class="vw-toolbar">
       <input type="search" placeholder="Search action, table, user, IP, values…" x-model="search" @keydown.enter.prevent="doSearch()" style="min-width:320px">
       <button class="button" @click="doSearch()">Search</button>
       <span x-text="total + ' entries'" style="margin-left:12px;color:#646970"></span>
-    </p>
+      <?php \Vorwerk\Portal\Admin\AdminPages::export_button('audit', false); ?>
+    </div>
     <div class="vw-errs" x-show="err" x-text="err"></div>
     <table class="widefat striped">
       <thead><tr><th>When</th><th>User</th><th>Action</th><th>Table</th><th>Record</th><th>Change</th><th>IP</th></tr></thead>

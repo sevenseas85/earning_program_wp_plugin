@@ -3,6 +3,12 @@ namespace Vorwerk\Portal;
 
 use Vorwerk\Portal\Support\Util;
 
+/**
+ * vw_manage   Vorwerk Admin: everything, the only capability that may change data.
+ * vw_view_all Sale Admin: read-only view of every studio (wp-admin and portal).
+ * vw_export   Download CSV reports.
+ * Anyone with vw_manage also has vw_view_all and vw_export (see grant_staff_caps).
+ */
 final class Roles
 {
     public const PORTAL_ROLES = ['vw_studio_owner', 'vw_advisor'];
@@ -12,6 +18,7 @@ final class Roles
         add_role('vw_admin', 'Vorwerk Admin', ['read' => true, 'vw_manage' => true]);
         add_role('vw_studio_owner', 'Vorwerk Studio Owner', ['read' => true, 'vw_portal' => true, 'vw_studio_manage' => true]);
         add_role('vw_advisor', 'Vorwerk Advisor', ['read' => true, 'vw_portal' => true]);
+        add_role('vw_sale_admin', 'Vorwerk Sale Admin', ['read' => true, 'vw_view_all' => true, 'vw_export' => true]);
 
         $admin = get_role('administrator');
         if ($admin) {
@@ -21,16 +28,34 @@ final class Roles
 
     public static function hooks(): void
     {
+        add_filter('user_has_cap', [self::class, 'grant_staff_caps']);
         add_action('admin_init', [self::class, 'block_wp_admin']);
         add_filter('show_admin_bar', [self::class, 'admin_bar']);
         add_filter('login_redirect', [self::class, 'login_redirect'], 10, 3);
+    }
+
+    /** Whoever may change everything may also view and export everything. */
+    public static function grant_staff_caps(array $caps): array
+    {
+        if (!empty($caps['vw_manage'])) {
+            $caps['vw_view_all'] = true;
+            $caps['vw_export']   = true;
+        }
+        return $caps;
+    }
+
+    /** Admin or Sale Admin: sees every studio. */
+    public static function sees_all(?\WP_User $user = null): bool
+    {
+        $user = $user ?: wp_get_current_user();
+        return $user && $user->exists() && user_can($user, 'vw_view_all');
     }
 
     public static function is_portal_user(?\WP_User $user = null): bool
     {
         $user = $user ?: wp_get_current_user();
         return $user && $user->exists() && array_intersect(self::PORTAL_ROLES, (array) $user->roles)
-            && !user_can($user, 'vw_manage') && !user_can($user, 'manage_options');
+            && !user_can($user, 'vw_view_all') && !user_can($user, 'manage_options');
     }
 
     /** Studio owners / advisors never see wp-admin. */

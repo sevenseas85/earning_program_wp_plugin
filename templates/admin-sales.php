@@ -4,11 +4,12 @@ defined('ABSPATH') || exit;
 <div class="wrap" x-data="vwSales" x-cloak>
   <h1 class="wp-heading-inline">Sales</h1>
   <hr class="wp-header-end">
+  <?php if ($readonly) : ?><div class="notice notice-info inline"><p>Read-only access: you can view and export, but not change anything.</p></div><?php endif; ?>
   <div class="vw-ok" x-show="msg" x-text="msg"></div>
   <div class="vw-errs" x-show="err" x-text="err"></div>
   <?php require __DIR__ . '/admin-program.php'; ?>
 
-  <form class="vw-card" @submit.prevent="add()">
+  <form class="vw-card" @submit.prevent="add()" x-show="!ro">
     <h2>Record sales</h2>
     <div class="vw-grid">
       <label>AD name
@@ -45,7 +46,7 @@ defined('ABSPATH') || exit;
   </template>
 
   <div class="vw-card">
-    <p><input type="search" placeholder="Search serial, invoice, AD name…" x-model="search"></p>
+    <div class="vw-toolbar"><input type="search" placeholder="Search serial, invoice, AD name…" x-model="search"> <?php \Vorwerk\Portal\Admin\AdminPages::export_button('sales'); ?></div>
     <table class="widefat striped">
       <thead><tr><th>Invoice date</th><th>Invoice number</th><th>Serial number</th><th>AD name</th><th>Status</th><th></th></tr></thead>
       <tbody>
@@ -53,7 +54,7 @@ defined('ABSPATH') || exit;
           <tr>
             <td x-text="s.invoice_date"></td><td x-text="s.invoice_no"></td><td x-text="s.serial_no"></td><td x-text="s.advisor_name"></td>
             <td><span class="vw-badge" :class="s.status==='valid' ? 'active' : 'archived'" x-text="s.status === 'valid' && !s.counted ? 'valid, not counted' : s.status"></span></td>
-            <td><a href="#" @click.prevent="edit={...s, reason:''}">Edit / void</a></td>
+            <td><a href="#" x-show="!ro" @click.prevent="edit={...s, reason:''}">Edit / void</a></td>
           </tr>
         </template>
         <tr x-show="!filtered.length"><td colspan="6">No sales.</td></tr>

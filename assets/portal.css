@@ -157,6 +157,22 @@
 .vw-portal .form-row { align-items: flex-end; }
 .vw-portal .tab:not(.tab-on):focus:not(:focus-visible):not(:hover) { background: none; border-bottom-color: transparent; color: var(--color-ink); }
 
+/* ---------- notifications (2.6.0) ---------- */
+.vw-portal .head-actions { display: flex; align-items: center; gap: var(--sp-3); }
+.vw-portal .bell { display: inline-flex; align-items: center; gap: var(--sp-1); background: var(--color-white); color: var(--color-ink); border: var(--border) solid var(--color-line); border-radius: var(--radius-pill); padding: var(--sp-2) var(--sp-3); cursor: pointer; font: inherit; }
+.vw-portal .bell:hover, .vw-portal .bell:focus-visible { border-color: var(--color-brand); color: var(--color-brand-dark); }
+.vw-portal .bell-on { color: var(--color-brand-dark); border-color: var(--color-brand); }
+.vw-portal .bell-count, .vw-portal .tab-count { display: inline-block; min-width: var(--sp-5); padding: 0 var(--sp-2); border-radius: var(--radius-pill); background: var(--color-error); color: var(--color-white); font-size: var(--fs-xs); font-weight: var(--fw-bold); line-height: var(--lh-body); text-align: center; }
+.vw-portal .tab-count { margin-left: var(--sp-2); }
+.vw-portal .notes { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.vw-portal .note { display: flex; gap: var(--sp-3); padding: var(--sp-3) var(--sp-2); border-bottom: var(--border) solid var(--color-line); }
+.vw-portal .note-new { background: var(--color-brand-tint); border-radius: var(--radius-sm); }
+.vw-portal .note-icon { font-size: var(--fs-md); line-height: var(--lh-body); }
+.vw-portal .note-text { display: flex; flex-direction: column; gap: var(--sp-1); flex: 1; }
+.vw-portal .note-text p { margin: 0; }
+.vw-portal .export-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3); }
+.vw-portal .export-row form { margin: 0; }
+
 /* ---------- tablet ---------- */
 @media (max-width: 960px) {
   :root { --fs-hero: 2.5rem; --fs-2xl: 2rem; --sp-8: 3.5rem; }

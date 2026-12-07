@@ -48,7 +48,7 @@ final class SalesController extends BaseController
         }
         $studio  = null;
         $advisor = null;
-        if ($this->is_admin()) {
+        if ($this->sees_all()) {
             $studio  = (int) $r->get_param('studio_id') ?: null;
             $advisor = (int) $r->get_param('advisor_id') ?: null;
         } else {

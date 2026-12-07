@@ -1,6 +1,7 @@
 <?php
 namespace Vorwerk\Portal\Portal;
 
+use Vorwerk\Portal\Admin\CsvExport;
 use Vorwerk\Portal\Api\Router;
 use Vorwerk\Portal\Auth\EmailOtpAuth;
 use Vorwerk\Portal\Support\Util;
@@ -105,7 +106,7 @@ final class Shortcode
             return;
         }
         self::no_cache();
-        if (!current_user_can('vw_manage')) {
+        if (!current_user_can('vw_view_all')) {
             add_filter('show_admin_bar', '__return_false');
         }
         add_action('wp_enqueue_scripts', [self::class, 'enqueue']);
@@ -139,7 +140,11 @@ final class Shortcode
             'root'     => esc_url_raw(rest_url(Router::NS . '/')),
             'nonce'    => wp_create_nonce('wp_rest'),
             'state'    => self::state(),
-            'adminUrl' => current_user_can('vw_manage') ? admin_url() : '',
+            'adminUrl' => current_user_can('vw_view_all') ? admin_url() : '',
+            // CSV downloads for Admin / Sale Admin (Records tab).
+            'export'   => current_user_can('vw_export') && self::state() === 'portal' ? [
+                'url' => admin_url('admin-post.php'), 'action' => CsvExport::ACTION, 'nonce' => wp_create_nonce(CsvExport::ACTION),
+            ] : null,
             'i18n'     => Strings::js(),
         ]);
     }

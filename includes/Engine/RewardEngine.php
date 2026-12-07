@@ -250,6 +250,7 @@ final class RewardEngine
                     ]);
                     if ($id) {
                         Audit::log('award.earned', 'vw_reward_awards', $id, null, ['recipient' => $profileId, 'rule' => $rule['rule_label']]);
+                        \Vorwerk\Portal\Notify\Notifier::award_earned($id);
                     }
                 } elseif ($row['status'] === 'cancelled' && $row['updated_by'] === null) {
                     Repository::update('reward_awards', ['status' => 'earned', 'earned_at' => $line['achieved_on'] . ' 00:00:00'], ['id' => $row['id']]);

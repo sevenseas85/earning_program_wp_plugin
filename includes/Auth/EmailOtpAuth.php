@@ -52,6 +52,9 @@ final class EmailOtpAuth
         if (user_can($user, 'vw_manage')) {
             return 'vw_admin';
         }
+        if (user_can($user, 'vw_view_all')) {
+            return 'vw_sale_admin'; // read-only, every studio
+        }
         $ok = $profile
             && in_array($profile['role_type'], ['vw_studio_owner', 'vw_advisor'], true)
             && array_intersect(Roles::PORTAL_ROLES, (array) $user->roles);
