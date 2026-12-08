@@ -2,6 +2,8 @@
 defined('ABSPATH') || exit;
 
 use Vorwerk\Portal\Admin\ConfigTransfer;
+use Vorwerk\Portal\Admin\CsvExport;
+use Vorwerk\Portal\Admin\DataReset;
 use Vorwerk\Portal\Data\Repository;
 use Vorwerk\Portal\Support\GithubUpdater;
 
@@ -91,6 +93,47 @@ $labels  = [
         <input type="hidden" name="action" value="vw_ep_import">
         <p><input type="file" name="config" accept=".json,application/json" required></p>
         <p><button type="submit" class="button">Upload and review</button></p>
+      </form>
+    </div>
+  <?php endif; ?>
+
+  <?php if (!$pending) : $counts = DataReset::counts(); ?>
+    <div class="vw-card vw-danger">
+      <h2>Clear Advisors and sales data</h2>
+      <p>Deletes <strong>every Advisor</strong> with their WordPress login, all enrollments and contract files, all sales and invoice files, all rewards (including Studio Owner vouchers) and all notifications, in every program.
+        <br>Kept: Studio Owners, Admins, Sale Admins, programs, reward rules and settings. The audit log is kept and records who cleared the data.</p>
+      <table class="widefat striped vw-counts">
+        <tbody>
+          <?php foreach ([
+              'advisors' => 'Advisors', 'enrollments' => 'Enrollments', 'contract_files' => 'Contract files', 'sales' => 'Sales (serial numbers)',
+              'invoice_files' => 'Invoice files', 'rewards' => 'Rewards', 'notifications' => 'Notifications',
+          ] as $key => $label) : ?>
+            <tr><td><?php echo esc_html($label); ?></td><td><strong><?php echo (int) $counts[$key]; ?></strong></td></tr>
+          <?php endforeach; ?>
+        </tbody>
+      </table>
+      <div class="vw-errs">
+        <strong>This cannot be undone.</strong> Download the CSV exports first if you may need the data.
+        <?php if ($counts['rewards_delivered']) : ?><br><?php echo (int) $counts['rewards_delivered']; ?> reward(s) were already handed over and will be deleted too.<?php endif; ?>
+      </div>
+      <div class="vw-export-row">
+        <?php foreach (Repository::campaigns() as $c) : ?>
+          <span><code><?php echo esc_html($c['campaign_code']); ?></code>
+          <?php foreach (['enrollments' => 'Enrollments', 'sales' => 'Sales', 'rewards' => 'Rewards'] as $ds => $dsLabel) : ?>
+            <form method="post" action="<?php echo esc_url($post); ?>" class="vw-export"><?php echo CsvExport::fields($ds); // phpcs:ignore WordPress.Security.EscapeOutput -- hidden fields built with esc_attr ?>
+              <input type="hidden" name="campaign_id" value="<?php echo (int) $c['id']; ?>"><button class="button button-small"><?php echo esc_html($dsLabel); ?></button></form>
+          <?php endforeach; ?></span><br>
+        <?php endforeach; ?>
+        <span><form method="post" action="<?php echo esc_url($post); ?>" class="vw-export"><?php echo CsvExport::fields('users'); // phpcs:ignore WordPress.Security.EscapeOutput ?>
+          <button class="button button-small">Users</button></form></span>
+      </div>
+      <form method="post" action="<?php echo esc_url($post); ?>" onsubmit="return confirm('Delete all Advisors and sales data? This cannot be undone.');">
+        <?php wp_nonce_field(DataReset::ACTION); ?>
+        <input type="hidden" name="action" value="<?php echo esc_attr(DataReset::ACTION); ?>">
+        <p><label>Reason <small>(optional, saved in the audit log)</small><br><input type="text" name="reason" maxlength="255" class="regular-text"></label></p>
+        <p><label>Type <code><?php echo esc_html(DataReset::CONFIRM); ?></code> to confirm<br>
+          <input type="text" name="confirm" required pattern="<?php echo esc_attr(DataReset::CONFIRM); ?>" autocomplete="off" class="regular-text"></label></p>
+        <p><button type="submit" class="button vw-button-danger">Delete all Advisors and sales data</button></p>
       </form>
     </div>
   <?php endif; ?>

@@ -92,7 +92,7 @@ final class ConfigTransfer
     }
 
     /** One-time message shown on the next screen load. */
-    private static function flash(string $type, array $lines): void
+    public static function flash(string $type, array $lines): void
     {
         set_transient(self::key('msg'), ['type' => $type, 'lines' => $lines], self::TTL);
     }

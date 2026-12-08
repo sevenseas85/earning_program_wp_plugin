@@ -3,7 +3,7 @@ Tags: earning, rewards, sales, enrollment
 Requires at least: 5.8
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 2.7.0
+Stable tag: 2.8.0
 License: GPLv2 or later
 
 Studio Owner / Advisor Earning Programs (TM7): enrollment, serial-number sales, rewards, email-OTP login.
@@ -23,6 +23,10 @@ Requirements: WordPress 5.8+, PHP 7.4+, MySQL 5.6.5+ or MariaDB 10.0+ (InnoDB).
 Later versions appear under Dashboard → Updates like any other plugin, and the auto-update toggle works.
 
 == Changelog ==
+
+= 2.8.0 =
+* Import / Export: new "Clear Advisors and sales data" (Admin only, type DELETE to confirm). Deletes every Advisor and their WordPress login, enrollments, contract files, sales, invoice files, rewards and notifications. Studio Owners, Admins, Sale Admins, programs, rules and settings are kept; the audit log records who cleared the data.
+* Uninstall with VW_EP_DELETE_DATA also removes the invoice attachments table.
 
 = 2.7.0 =
 * New program Earning Program January 2027 (JAN2027-TM7, 01/01–15/04/2027), seeded as Draft: activate it under Campaign & Rules. Welcome gift for enrollments in January, Fast Track (4 TM7 in 45 days) or 6 TM7 in 90 days for one free TM7 provided by the Studio Owner, lunch box (1 TM7 in 60 days), suitcase (2 TM7 in 60 days), and a 2,500,000 VND voucher for Studio Owners with 2 new Advisors selling in January.

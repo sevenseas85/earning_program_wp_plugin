@@ -30,3 +30,9 @@
 .vw-ph code{cursor:pointer;margin:0 4px 4px 0;display:inline-block}
 .vw-badge.sent{background:#d7f0dc;color:#0a5c1c}
 .vw-badge.failed{background:#fcf0f1;color:#b32d2e}
+
+.vw-danger{border-color:#d63638;border-left-width:4px}
+.vw-danger .vw-counts{max-width:360px;margin:8px 0 12px}
+.vw-danger .vw-export-row form.vw-export{display:inline-block;margin:2px 4px 2px 0}
+.vw-button-danger.button{background:#d63638;border-color:#b32d2e;color:#fff}
+.vw-button-danger.button:hover,.vw-button-danger.button:focus{background:#b32d2e;border-color:#8a2424;color:#fff}

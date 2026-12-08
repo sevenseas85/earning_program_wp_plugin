@@ -26,6 +26,7 @@ final class AdminPages
         add_action('admin_enqueue_scripts', [self::class, 'assets']);
         add_action('admin_notices', [self::class, 'storage_notice']);
         ConfigTransfer::hooks();
+        DataReset::hooks();
         CsvExport::hooks();
     }
 
