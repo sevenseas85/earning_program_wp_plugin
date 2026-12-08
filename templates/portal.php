@@ -26,7 +26,16 @@ defined('ABSPATH') || exit;
           <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false"><path fill="currentColor" d="M12 22a2.5 2.5 0 0 0 2.45-2h-4.9A2.5 2.5 0 0 0 12 22Zm7-6V11a7 7 0 0 0-5.5-6.84V3.5a1.5 1.5 0 0 0-3 0v.66A7 7 0 0 0 5 11v5l-2 2v1h18v-1l-2-2Z"/></svg>
           <span class="bell-count" x-show="unread" x-text="unread > 99 ? '99+' : unread"></span>
         </button>
-        <button type="button" class="button-primary" @click="logout"><?php esc_html_e('Sign out', 'vorwerk-earning-portal'); ?></button>
+        <div class="account" @click.outside="menuOpen=false" @keydown.escape="menuOpen=false">
+          <button type="button" class="bell" :class="menuOpen && 'bell-on'" @click="menuOpen=!menuOpen" aria-haspopup="menu" :aria-expanded="menuOpen ? 'true' : 'false'" aria-label="<?php esc_attr_e('Account', 'vorwerk-earning-portal'); ?>">
+            <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false"><path fill="currentColor" d="M12 12a4.5 4.5 0 1 0 0-9 4.5 4.5 0 0 0 0 9Zm0 2c-3.6 0-8 1.8-8 5v2h16v-2c0-3.2-4.4-5-8-5Z"/></svg>
+          </button>
+          <div class="account-menu" role="menu" x-show="menuOpen" x-cloak>
+            <button type="button" role="menuitem" @click="openTab('profile')"><?php esc_html_e('My profile', 'vorwerk-earning-portal'); ?></button>
+            <button type="button" role="menuitem" @click="openTab('password')"><?php esc_html_e('Change password', 'vorwerk-earning-portal'); ?></button>
+            <button type="button" role="menuitem" @click="logout"><?php esc_html_e('Sign out', 'vorwerk-earning-portal'); ?></button>
+          </div>
+        </div>
       </div>
     </div>
 
@@ -97,7 +106,7 @@ defined('ABSPATH') || exit;
                 </div>
                 <div class="bar"><div class="bar-fill" :style="'width:' + Math.min(100, Math.floor(l.progress * 100 / l.threshold)) + '%'"></div></div>
                 <p class="muted" x-text="t('progress_line', l.progress, l.threshold, d(dash.enrollment.enroll_date), d(l.window_end))"></p>
-                <p class="msg-ok" x-show="dash.awards.some(a => a.category==='tm7_device')">
+                <p class="msg-ok" x-show="dash.awards.some(a => a.rule_id === l.rule_id)">
                   <strong><?php esc_html_e('Qualified for 1 TM7.', 'vorwerk-earning-portal'); ?></strong> <?php esc_html_e('Your Studio Owner provides the TM7.', 'vorwerk-earning-portal'); ?>
                 </p>
               </div>
@@ -234,7 +243,8 @@ defined('ABSPATH') || exit;
         </div>
         <div class="form-row">
           <label class="field"><?php esc_html_e('Contract signing date', 'vorwerk-earning-portal'); ?>*<input class="input" type="date" x-model="enroll.contract_signed_date" :max="today" required></label>
-          <label class="field"><?php esc_html_e('Enroll date', 'vorwerk-earning-portal'); ?>*<input class="input" type="date" x-model="enroll.enroll_date" :min="enrollMin" :max="enrollMax" required></label>
+          <label class="field"><?php esc_html_e('Enroll date', 'vorwerk-earning-portal'); ?>*<input class="input" type="date" x-model="enroll.enroll_date" :min="enrollMin" :max="enrollMax" required>
+            <span class="field-hint" x-show="enrollNotOpen" x-text="enrollNotOpen"></span></label>
         </div>
         <label class="field">
           <span><?php esc_html_e('Contract attachments', 'vorwerk-earning-portal'); ?>* <span class="field-hint"><?php esc_html_e('PDF, JPG or PNG · up to 5 files · 20 MB each', 'vorwerk-earning-portal'); ?></span></span>
@@ -279,7 +289,7 @@ defined('ABSPATH') || exit;
 
     <!-- ===================== add sales (create only) ===================== -->
     <div class="stack" x-show="tab==='sale' && canWrite">
-      <form class="card" @submit.prevent="reviewSale" x-show="!saleReview">
+      <form class="card" x-ref="saleForm" @submit.prevent="reviewSale" x-show="!saleReview">
         <h3><?php esc_html_e('Record TM7 sales', 'vorwerk-earning-portal'); ?></h3>
         <p class="muted"><?php esc_html_e('One serial number is one TM7. You cannot edit after saving.', 'vorwerk-earning-portal'); ?></p>
         <div class="form-row">
@@ -302,6 +312,10 @@ defined('ABSPATH') || exit;
           </template>
           <div><button class="link-button" type="button" @click="sale.serials.push('')" :disabled="sale.serials.length >= 50">+ <?php esc_html_e('Add another serial number on this invoice', 'vorwerk-earning-portal'); ?></button></div>
         </div>
+        <label class="field">
+          <span><?php esc_html_e('Invoice attachments', 'vorwerk-earning-portal'); ?><span x-show="!isAdmin">*</span> <span class="field-hint"><?php esc_html_e('Invoice photo or PDF · up to 5 files · 20 MB each', 'vorwerk-earning-portal'); ?></span></span>
+          <input class="input" type="file" accept=".pdf,.jpg,.jpeg,.png" multiple :required="!isAdmin" @change="pickSaleFiles">
+        </label>
         <label class="field" x-show="isAdmin">
           <span><?php esc_html_e('Override reason', 'vorwerk-earning-portal'); ?> <span class="field-hint"><?php esc_html_e('(only if the rules would refuse this)', 'vorwerk-earning-portal'); ?></span></span>
           <input class="input" type="text" x-model="reason" maxlength="255">
@@ -323,6 +337,7 @@ defined('ABSPATH') || exit;
                 <tr><th><?php esc_html_e('Invoice Number', 'vorwerk-earning-portal'); ?></th><td x-text="saleReview.invoice_no"></td></tr>
                 <tr><th><?php esc_html_e('Serial Number(s)', 'vorwerk-earning-portal'); ?></th><td x-text="saleReview.serials.join(', ')"></td></tr>
                 <tr><th><?php esc_html_e('TM7 units', 'vorwerk-earning-portal'); ?></th><td x-text="saleReview.serials.length"></td></tr>
+                <tr><th><?php esc_html_e('Files', 'vorwerk-earning-portal'); ?></th><td x-text="(saleReview.files || []).join(', ') || '—'"></td></tr>
               </tbody>
             </table>
           </div>
@@ -363,7 +378,7 @@ defined('ABSPATH') || exit;
                   <td x-text="d(e.contract_signed_date)"></td><td x-text="d(e.window_end_date)"></td>
                   <td>
                     <template x-for="f in (e.attachments || [])" :key="f.id">
-                      <div><button type="button" class="link-button" x-text="f.name" @click="download(e.id, f)"></button></div>
+                      <div><button type="button" class="link-button" x-text="f.name" @click="download('enrollments/' + e.id + '/attachments/' + f.id, f)"></button></div>
                     </template>
                   </td>
                 </tr>
@@ -377,18 +392,58 @@ defined('ABSPATH') || exit;
         <h3><?php esc_html_e('Sales', 'vorwerk-earning-portal'); ?></h3>
         <div class="table-wrap">
           <table class="table">
-            <thead><tr><th><?php esc_html_e('Invoice date', 'vorwerk-earning-portal'); ?></th><th><?php esc_html_e('Invoice number', 'vorwerk-earning-portal'); ?></th><th><?php esc_html_e('Serial number', 'vorwerk-earning-portal'); ?></th><th><?php esc_html_e('AD name', 'vorwerk-earning-portal'); ?></th><th><?php esc_html_e('Status', 'vorwerk-earning-portal'); ?></th></tr></thead>
+            <thead><tr><th><?php esc_html_e('Invoice date', 'vorwerk-earning-portal'); ?></th><th><?php esc_html_e('Invoice number', 'vorwerk-earning-portal'); ?></th><th><?php esc_html_e('Serial number', 'vorwerk-earning-portal'); ?></th><th><?php esc_html_e('AD name', 'vorwerk-earning-portal'); ?></th><th><?php esc_html_e('Status', 'vorwerk-earning-portal'); ?></th><th><?php esc_html_e('Attachments', 'vorwerk-earning-portal'); ?></th></tr></thead>
             <tbody>
               <template x-for="s in sales" :key="s.id">
                 <tr><td x-text="d(s.invoice_date)"></td><td x-text="s.invoice_no"></td><td x-text="s.serial_no"></td><td x-text="s.advisor_name"></td>
-                    <td><span class="badge" :class="!s.counted && 'badge-off'" x-text="saleState(s)"></span></td></tr>
+                    <td><span class="badge" :class="!s.counted && 'badge-off'" x-text="saleState(s)"></span></td>
+                    <td>
+                      <template x-for="f in (s.attachments || [])" :key="f.id">
+                        <div><button type="button" class="link-button" x-text="f.name" @click="download('sales/' + s.id + '/attachments/' + f.id, f)"></button></div>
+                      </template>
+                    </td></tr>
               </template>
-              <tr x-show="!sales.length"><td colspan="5" class="muted"><?php esc_html_e('No sales recorded yet.', 'vorwerk-earning-portal'); ?></td></tr>
+              <tr x-show="!sales.length"><td colspan="6" class="muted"><?php esc_html_e('No sales recorded yet.', 'vorwerk-earning-portal'); ?></td></tr>
             </tbody>
           </table>
         </div>
       </div>
     </div>
+    <!-- ===================== my profile (read only) ===================== -->
+    <div class="stack" x-show="tab==='profile'">
+      <div class="card">
+        <h3><?php esc_html_e('My profile', 'vorwerk-earning-portal'); ?></h3>
+        <div class="table-wrap">
+          <table class="table">
+            <tbody>
+              <tr><th><?php esc_html_e('Name', 'vorwerk-earning-portal'); ?></th><td x-text="(me && me.profile && me.profile.name) || (me && me.name)"></td></tr>
+              <tr><th><?php esc_html_e('Role', 'vorwerk-earning-portal'); ?></th><td x-text="isStaff ? (isAdmin ? t('vorwerk_admin') : t('sale_admin')) : (isOwner ? t('studio_owner') : t('advisor'))"></td></tr>
+              <tr><th><?php esc_html_e('Email', 'vorwerk-earning-portal'); ?></th><td x-text="(me && me.profile && me.profile.email) || (me && me.email) || '—'"></td></tr>
+              <tr x-show="me && me.profile"><th><?php esc_html_e('Phone', 'vorwerk-earning-portal'); ?></th><td x-text="(me && me.profile && me.profile.phone) || '—'"></td></tr>
+              <tr x-show="me && me.profile"><th><?php esc_html_e('Code', 'vorwerk-earning-portal'); ?></th><td x-text="(me && me.profile && me.profile.advisor_code) || '—'"></td></tr>
+              <tr x-show="me && me.studio_name"><th>Studio</th><td x-text="me && me.studio_name"></td></tr>
+              <tr x-show="me && me.profile"><th><?php esc_html_e('Join date', 'vorwerk-earning-portal'); ?></th><td x-text="(me && me.profile && d(me.profile.join_date)) || '—'"></td></tr>
+              <tr x-show="me && me.profile"><th><?php esc_html_e('Status', 'vorwerk-earning-portal'); ?></th><td x-text="me && me.profile && st(me.profile.status)"></td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="muted"><?php esc_html_e('To change these details, contact Vorwerk Admin.', 'vorwerk-earning-portal'); ?></p>
+      </div>
+    </div>
+
+    <!-- ===================== change password ===================== -->
+    <div class="stack" x-show="tab==='password'">
+      <form class="card" @submit.prevent="changePassword" autocomplete="off">
+        <h3><?php esc_html_e('Change password', 'vorwerk-earning-portal'); ?></h3>
+        <label class="field"><?php esc_html_e('Current password', 'vorwerk-earning-portal'); ?>*<input class="input" type="password" x-model="pw.current" autocomplete="current-password" required></label>
+        <label class="field"><?php esc_html_e('New password', 'vorwerk-earning-portal'); ?>*<input class="input" type="password" x-model="pw.next" autocomplete="new-password" minlength="8" required></label>
+        <label class="field"><?php esc_html_e('Confirm new password', 'vorwerk-earning-portal'); ?>*<input class="input" type="password" x-model="pw.confirm" autocomplete="new-password" minlength="8" required></label>
+        <p class="muted"><?php esc_html_e('At least 8 characters. You will stay signed in here and be signed out on other devices.', 'vorwerk-earning-portal'); ?></p>
+        <p class="msg-error" x-show="formErr" x-text="formErr" role="alert"></p>
+        <div class="form-row"><button class="button-primary" type="submit" :disabled="busy"><?php esc_html_e('Update password', 'vorwerk-earning-portal'); ?></button></div>
+      </form>
+    </div>
+
     <!-- ===================== notifications ===================== -->
     <div class="stack" x-show="tab==='notifications'">
       <div class="card">

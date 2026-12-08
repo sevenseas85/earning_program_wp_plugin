@@ -56,7 +56,13 @@ final class AdminController extends BaseController
         $end    = Util::date($r->get_param('end_date'));
         $lock   = Util::date(substr((string) $r->get_param('lock_date'), 0, 10));
         $status = (string) $r->get_param('status');
+        $back   = $r->get_param('enroll_backdate_days');
+        $back   = ($back === null || $back === '') ? null : $back;
+        $cap    = (int) (bool) $r->get_param('window_cap_at_end');
         $errors = [];
+        if ($back !== null && (!is_numeric($back) || (int) $back != $back || (int) $back < 0 || (int) $back > 365)) {
+            $errors[] = 'Enroll date limit must be a whole number of days between 0 and 365, or empty.';
+        }
         if ($name === '' || !$start || !$end || !$lock) {
             $errors[] = 'Name and all dates are required.';
         } elseif ($end < $start) {
@@ -80,6 +86,7 @@ final class AdminController extends BaseController
         $data = [
             'campaign_name' => $name, 'start_date' => "{$start} 00:00:00", 'end_date' => "{$end} 23:59:59",
             'lock_date' => "{$lock} 00:00:00", 'status' => $status,
+            'window_cap_at_end' => $cap, 'enroll_backdate_days' => $back === null ? null : (int) $back,
         ];
         Repository::update('campaigns', $data + ['updated_at' => Util::now()], ['id' => $c['id']]);
         Audit::log('campaign.update', 'vw_campaigns', $c['id'], array_intersect_key($c, $data), $data, null, $this->reason($r));

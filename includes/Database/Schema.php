@@ -1,11 +1,12 @@
 <?php
 namespace Vorwerk\Portal\Database;
 
-/** Tables of spec v4 §4, the DEC2026-TM7 seed (§4.1) and the FEB2027-TM7 seed. */
+/** Tables of spec v4 §4, the DEC2026-TM7 seed (§4.1) and the FEB2027-TM7 and JAN2027-TM7 seeds. */
 final class Schema
 {
     public const DEC_CODE = 'DEC2026-TM7';
     public const FEB_CODE = 'FEB2027-TM7';
+    public const JAN_CODE = 'JAN2027-TM7';
 
     public static function table(string $name): string
     {
@@ -56,6 +57,8 @@ final class Schema
   enroll_close_date date DEFAULT NULL,
   lock_date datetime DEFAULT NULL,
   enroll_period_strict tinyint(1) NOT NULL DEFAULT 0,
+  window_cap_at_end tinyint(1) NOT NULL DEFAULT 0,
+  enroll_backdate_days int(10) unsigned DEFAULT NULL,
   status enum('draft','active','locked','archived') NOT NULL DEFAULT 'draft',
   created_by bigint(20) unsigned NOT NULL DEFAULT 0,
   created_at {$ts},
@@ -96,6 +99,19 @@ final class Schema
   created_at {$ts},
   PRIMARY KEY  (id),
   KEY idx_enrollment (enrollment_id)",
+
+            // 2.7.0: invoice files of a sale. One upload is stored once and linked to every sale row (serial) of that invoice.
+            'sale_attachments' => "  id bigint(20) unsigned NOT NULL AUTO_INCREMENT,
+  sale_id bigint(20) unsigned NOT NULL,
+  original_name varchar(255) NOT NULL,
+  stored_path varchar(500) NOT NULL,
+  mime_type varchar(100) NOT NULL,
+  file_size int(10) unsigned NOT NULL,
+  sha256 char(64) NOT NULL,
+  uploaded_by bigint(20) unsigned NOT NULL,
+  created_at {$ts},
+  PRIMARY KEY  (id),
+  KEY idx_sale (sale_id)",
 
             'matrix_rules' => "  id bigint(20) unsigned NOT NULL AUTO_INCREMENT,
   campaign_id bigint(20) unsigned NOT NULL,
@@ -206,7 +222,7 @@ final class Schema
         }
     }
 
-    /** True when the columns added in 2.4.0 and 2.6.0 exist, so a failed upgrade is retried rather than recorded. */
+    /** True when the columns added in 2.4.0, 2.6.0 and 2.7.0 exist, so a failed upgrade is retried rather than recorded. */
     public static function ready(): bool
     {
         global $wpdb;
@@ -216,11 +232,14 @@ final class Schema
         };
 
         return $has('campaigns', 'enroll_period_strict') !== null
+            && $has('campaigns', 'window_cap_at_end') !== null
+            && $has('campaigns', 'enroll_backdate_days') !== null
             && $has('campaign_enrollments', 'welcome_excluded') !== null
             && strpos((string) $has('campaign_enrollments', 'status'), "'inactive'") !== false
             && strpos((string) $has('profiles', 'role_type'), "'vw_sale_admin'") !== false
             && $has('notifications', 'email_status') !== null
-            && $has('notification_reads', 'read_at') !== null;
+            && $has('notification_reads', 'read_at') !== null
+            && $has('sale_attachments', 'sha256') !== null;
     }
 
     /** Welcome Packages marked "sent" before delivery was tracked on the award (idempotent). */
@@ -278,6 +297,28 @@ final class Schema
             ['Quà chào mừng', 'advisor', 'enrollment', 0, 0, null, null, null, 'milestone_gift', null, 'vvn', 0, null, 0, 10],
             ['Bán 4 TM7 trong 45 ngày: đủ điều kiện nhận 1 TM7', 'advisor', 'personal_units', 4, 0, 45, null, null, 'tm7_device', '1 Thermomix TM7', 'studio_owner', 1, 29700000, 1, 20],
             ['Thưởng Studio Owner', 'studio_owner', 'active_advisors_count', 2, 1, null, null, null, 'voucher_vnd', null, 'vvn', 0, null, 0, 10],
+        ]);
+
+        // Draft: Admin activates it under Campaign & Rules. Windows end at the program end; Studio Owners enter at most 10 days back.
+        self::seed_campaign([
+            'campaign_code'        => self::JAN_CODE,
+            'campaign_name'        => 'Chương trình Earning tháng 1/2027 (TM7)',
+            'start_date'           => '2027-01-01 00:00:00',
+            'end_date'             => '2027-04-15 23:59:59',
+            'enroll_open_date'     => '2027-01-01',
+            'enroll_close_date'    => '2027-04-15',
+            'enroll_period_strict' => 1,
+            'window_cap_at_end'    => 1,
+            'enroll_backdate_days' => 10,
+            'lock_date'            => '2027-05-15 00:00:00',
+            'status'               => 'draft',
+        ], [
+            ['Tham gia và hoàn tất đăng ký', 'advisor', 'enrollment', 0, 0, null, '2027-01-01', '2027-01-31', 'milestone_gift', 'Bộ quà chào mừng', 'vvn', 200000, null, 1, 10],
+            ['Fast Track: bán 4 TM7 trong 45 ngày', 'advisor', 'personal_units', 4, 0, 45, null, null, 'tm7_device', '1 Thermomix TM7', 'studio_owner', 1, 29700000, 1, 15],
+            ['Bán 6 TM7 trong 90 ngày', 'advisor', 'personal_units', 6, 0, 90, null, null, 'tm7_device', '1 Thermomix TM7', 'studio_owner', 1, 29700000, 1, 20],
+            ['Bán 1 TM7 trong 60 ngày', 'advisor', 'personal_units', 1, 0, 60, null, null, 'milestone_gift', 'Hộp cơm giữ nhiệt', 'vvn', 1000000, null, 1, 30],
+            ['Bán 2 TM7 trong 60 ngày', 'advisor', 'personal_units', 2, 0, 60, null, null, 'milestone_gift', 'Vali', 'vvn', 2500000, null, 1, 40],
+            ['2 Tư vấn viên mới, mỗi người bán ít nhất 1 TM7 trong tháng 1', 'studio_owner', 'active_advisors_count', 2, 1, null, '2027-01-01', '2027-01-31', 'voucher_vnd', 'Phiếu quà tặng 2.500.000 VND', 'vvn', 2500000, null, 1, 10],
         ]);
     }
 

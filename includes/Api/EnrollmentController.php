@@ -208,6 +208,11 @@ final class EnrollmentController extends BaseController
                 Util::human_date($campaign['enroll_open_date']), Util::human_date($campaign['enroll_close_date'])
             );
         }
+        // Studio Owners may back-date the enroll date by a few days only (Admin is not limited).
+        if (!$admin && $campaign['enroll_backdate_days'] !== null && $d['enroll_date']
+            && $d['enroll_date'] < Util::add_days($today, -(int) $campaign['enroll_backdate_days'])) {
+            $errors[] = sprintf(__('Enroll date can only be chosen within the last %s days.', 'vorwerk-earning-portal'), (int) $campaign['enroll_backdate_days']);
+        }
         if ($campaign['status'] === 'draft') {
             $errors[] = __('The campaign is not open for enrollment.', 'vorwerk-earning-portal');
         } elseif ($campaign['status'] !== 'active') {
@@ -231,9 +236,9 @@ final class EnrollmentController extends BaseController
         if ($errors) {
             return $this->invalid($errors);
         }
-        $windowEnd = Util::add_days($d['enroll_date'], $this->window_days($campaign['id']));
+        $windowEnd = RewardEngine::window_end($campaign, Repository::rules($campaign['id']), $d['enroll_date']);
         if ($dryRun) {
-            return rest_ensure_response(['ok' => true, 'warnings' => $warnings, 'window_end_date' => $windowEnd, 'window_days' => $this->window_days($campaign['id'])]);
+            return rest_ensure_response(['ok' => true, 'warnings' => $warnings, 'window_end_date' => $windowEnd, 'window_days' => Util::days_between($d['enroll_date'], $windowEnd)]);
         }
 
         // One transaction: user, profile, enrollment, attachments, audit.
@@ -297,16 +302,6 @@ final class EnrollmentController extends BaseController
         (new RewardEngine())->sync_advisor($campaign['id'], $advisorId);
 
         return rest_ensure_response($this->present(Repository::enrollment($enrollmentId), true) + ['warnings' => $warnings]);
-    }
-
-    private function window_days(int $campaignId): int
-    {
-        foreach (Repository::rules($campaignId, false) as $rule) {
-            if ($rule['reward_category'] === 'tm7_device' && $rule['window_days']) {
-                return $rule['window_days'];
-            }
-        }
-        return 90;
     }
 
     private function save_files(int $enrollmentId, array $files, array &$stored): bool
@@ -391,7 +386,7 @@ final class EnrollmentController extends BaseController
             return $this->invalid($errors);
         }
         if (isset($data['enroll_date'])) {
-            $data['window_end_date'] = Util::add_days($data['enroll_date'], $this->window_days($e['campaign_id']));
+            $data['window_end_date'] = RewardEngine::window_end($campaign, Repository::rules($e['campaign_id']), $data['enroll_date']);
         }
         if ($data) {
             if (($data['status'] ?? '') === 'inactive') {

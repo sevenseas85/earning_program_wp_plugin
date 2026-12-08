@@ -52,6 +52,10 @@ final class DashboardController extends BaseController
             'is_admin' => $this->is_admin(),   // may enroll and record sales for any studio
             'is_staff' => $this->sees_all(),   // Admin or Sale Admin: sees every studio
             'name'     => wp_get_current_user()->display_name,
+            'email'    => wp_get_current_user()->user_email,
+            'studio_name' => $me && $me['role_type'] === 'vw_advisor' && $me['parent_studio_id']
+                ? (string) ((Repository::profile((int) $me['parent_studio_id']) ?: [])['full_name'] ?? '')
+                : '',
             'studios'  => $this->sees_all()
                 ? array_values(array_map(
                     static fn($s) => ['id' => $s['id'], 'name' => $s['full_name'], 'code' => $s['advisor_code']],
@@ -67,7 +71,7 @@ final class DashboardController extends BaseController
     private function award_public(array $a): array
     {
         return [
-            'id' => $a['id'], 'recipient_id' => $a['recipient_profile_id'], 'recipient_name' => $a['recipient_name'],
+            'id' => $a['id'], 'rule_id' => (int) $a['rule_id'], 'recipient_id' => $a['recipient_profile_id'], 'recipient_name' => $a['recipient_name'],
             'recipient_code' => $a['advisor_code'], 'email' => $a['email'], 'role' => $a['role_type'], 'studio_name' => $a['studio_name'],
             'rule_label' => $a['rule_label'], 'category' => $a['reward_category'], 'item' => $a['reward_item_name'],
             'amount_vnd' => $a['amount_vnd'] === null ? null : (float) $a['amount_vnd'], 'funded_by' => $a['funded_by'],

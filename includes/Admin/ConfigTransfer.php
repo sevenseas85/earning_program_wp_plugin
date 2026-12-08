@@ -30,6 +30,8 @@ final class ConfigTransfer
         'enroll_close_date'    => '?date',
         'lock_date'            => '?datetime',
         'enroll_period_strict' => 'bool',
+        'window_cap_at_end'    => 'bool',
+        'enroll_backdate_days' => '?uint',
         'status'               => ['draft', 'active', 'locked', 'archived'],
     ];
 

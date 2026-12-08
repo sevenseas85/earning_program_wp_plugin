@@ -167,10 +167,24 @@
       reload() { return this.load(); },
       async load() { this.list = await api('GET', this.scoped('sales')); this.enrollments = await api('GET', this.scoped('enrollments')); },
       get filtered() { return this.list.filter((s) => matches(this.search, s.serial_no, s.invoice_no, s.advisor_name)); },
-      add() {
+      download(id, f) {
         return this.run(async () => {
-          const d = await api('POST', 'sales', { ...this.form, campaign_id: this.campaignId });
+          const res = await request('GET', 'sales/' + id + '/attachments/' + f.id);
+          const url = URL.createObjectURL(await res.blob());
+          const a = document.createElement('a');
+          a.href = url; a.download = f.name; a.click();
+          URL.revokeObjectURL(url);
+        });
+      },
+      add(ev) {
+        return this.run(async () => {
+          const data = new FormData();
+          Object.entries(this.form).forEach(([k, v]) => data.append(k, v));
+          data.append('campaign_id', this.campaignId);
+          Array.from(ev.target.querySelector('input[type=file]').files).forEach((f) => data.append('attachments[]', f));
+          const d = await api('POST', 'sales', data);
           this.form = { advisor_id: '', invoice_date: '', invoice_no: '', serials: '', reason: '' };
+          ev.target.reset();
           await this.load();
           this.notice = (d.warnings || []).join(' ');
         }, 'Sales saved.').then(() => { if (this.notice) this.msg += ' ' + this.notice; });

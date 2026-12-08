@@ -3,7 +3,7 @@ Tags: earning, rewards, sales, enrollment
 Requires at least: 5.8
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 2.6.0
+Stable tag: 2.7.0
 License: GPLv2 or later
 
 Studio Owner / Advisor Earning Programs (TM7): enrollment, serial-number sales, rewards, email-OTP login.
@@ -23,6 +23,14 @@ Requirements: WordPress 5.8+, PHP 7.4+, MySQL 5.6.5+ or MariaDB 10.0+ (InnoDB).
 Later versions appear under Dashboard → Updates like any other plugin, and the auto-update toggle works.
 
 == Changelog ==
+
+= 2.7.0 =
+* New program Earning Program January 2027 (JAN2027-TM7, 01/01–15/04/2027), seeded as Draft: activate it under Campaign & Rules. Welcome gift for enrollments in January, Fast Track (4 TM7 in 45 days) or 6 TM7 in 90 days for one free TM7 provided by the Studio Owner, lunch box (1 TM7 in 60 days), suitcase (2 TM7 in 60 days), and a 2,500,000 VND voucher for Studio Owners with 2 new Advisors selling in January.
+* Programs can end every Advisor window at the program end date (Campaign & Rules: "Windows end at the program end date"). The overall window uses the longest TM7 rule.
+* Programs can limit how far back a Studio Owner may set the enroll date (Campaign & Rules: "Enroll date at most N days back"). Admin is not limited. Both settings are included in config Import / Export.
+* Add sales: the invoice must be attached (PDF, JPG or PNG, up to 5 files, 20 MB each). Admin can save without a file by giving a reason. Studio Owners, Admin and Sale Admin can download the files from Records and the wp-admin Sales screen; Advisors cannot. The sales CSV shows the number of files.
+* A program with two TM7 rules pays the device once: the first one reached wins, the program is then complete and no further reward is earned. Rewards reached before that day are kept.
+* Account menu next to the notification bell: view your profile (read only) and change your password. Sign out moved into the menu.
 
 = 2.6.0 =
 * Notifications: every new enrollment and reward earned appears in a new Notifications tab in the portal (bell with unread count). Studio Owners see their studio, Advisors their own, Admins and Sale Admins everything.

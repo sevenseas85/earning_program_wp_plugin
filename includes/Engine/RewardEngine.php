@@ -106,6 +106,61 @@ final class RewardEngine
             }
             $lines[] = $line;
         }
+        return self::close_after_completion($lines, $rules);
+    }
+
+    /**
+     * End of an Advisor's window: enroll date + the longest TM7 window, never past the program end when the program says so.
+     * (With several TM7 rules, e.g. a Fast Track, the longest one is the overall window.)
+     */
+    public static function window_end(array $campaign, array $rules, string $enrollDate): string
+    {
+        $days = 0;
+        foreach ($rules as $r) {
+            if ($r['reward_category'] === 'tm7_device' && (int) $r['is_active'] && (int) $r['window_days'] > $days) {
+                $days = (int) $r['window_days'];
+            }
+        }
+        $end = Util::add_days($enrollDate, $days ?: 90);
+        if (!empty($campaign['window_cap_at_end'])) {
+            $end = min($end, substr((string) $campaign['end_date'], 0, 10));
+        }
+        return $end;
+    }
+
+    /**
+     * A program with more than one TM7 rule (Fast Track + standard) pays the device once: the earliest one wins,
+     * the program is then complete and nothing further is earned. Rewards reached on or before that day stay.
+     * Single-TM7 programs are returned untouched.
+     */
+    private static function close_after_completion(array $lines, array $rules): array
+    {
+        $tm7 = array_filter($lines, static fn($l) => $l['category'] === 'tm7_device');
+        if (count($tm7) < 2) {
+            return $lines;
+        }
+        $priority = [];
+        foreach ($rules as $r) {
+            $priority[(int) $r['id']] = (int) $r['priority_order'];
+        }
+        $won = array_filter($tm7, static fn($l) => $l['achieved']);
+        if (!$won) {
+            return $lines;
+        }
+        usort($won, static fn($a, $b) => [$a['achieved_on'], $priority[$a['rule_id']] ?? 0] <=> [$b['achieved_on'], $priority[$b['rule_id']] ?? 0]);
+        $winner = $won[0]['rule_id'];
+        $doneOn = $won[0]['achieved_on'];
+        foreach ($lines as &$l) {
+            if ($l['metric'] === 'enrollment' || $l['metric'] === 'orientation_completed' || $l['rule_id'] === $winner) {
+                continue;
+            }
+            if ($l['category'] === 'tm7_device' || !$l['achieved'] || $l['achieved_on'] > $doneOn) {
+                $l['achieved']  = false;
+                $l['status']    = 'closed';
+                $l['days_left'] = null;
+            }
+        }
+        unset($l);
         return $lines;
     }
 

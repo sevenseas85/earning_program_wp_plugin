@@ -8,9 +8,9 @@ final class Repository
 {
     private const INTS = [
         'id', 'wp_user_id', 'parent_studio_id', 'campaign_id', 'advisor_id', 'studio_id', 'enrollment_id', 'rule_id',
-        'recipient_profile_id', 'orientation_completed', 'submitted_by', 'created_by', 'updated_by', 'uploaded_by',
+        'recipient_profile_id', 'sale_id', 'orientation_completed', 'submitted_by', 'created_by', 'updated_by', 'uploaded_by',
         'file_size', 'qualifier_min_units', 'min_units', 'max_units', 'window_days', 'max_awards_per_recipient',
-        'priority_order', 'is_active', 'welcome_excluded', 'enroll_period_strict',
+        'priority_order', 'is_active', 'welcome_excluded', 'enroll_period_strict', 'window_cap_at_end', 'enroll_backdate_days',
     ];
 
     public static function t(string $name): string
@@ -288,6 +288,26 @@ final class Repository
     }
 
     // ------------------------------------------------------------------- sales
+
+    /** @return array<int, array[]> sale_id => attachment rows */
+    public static function sale_attachments(array $saleIds): array
+    {
+        $saleIds = array_values(array_unique(array_map('intval', $saleIds)));
+        if (!$saleIds) {
+            return [];
+        }
+        $out = [];
+        $rows = self::rows('SELECT * FROM ' . self::t('sale_attachments') . ' WHERE sale_id IN (' . implode(',', array_fill(0, count($saleIds), '%d')) . ') ORDER BY id', $saleIds);
+        foreach ($rows as $row) {
+            $out[$row['sale_id']][] = $row;
+        }
+        return $out;
+    }
+
+    public static function sale_attachment(int $id): ?array
+    {
+        return self::row('SELECT * FROM ' . self::t('sale_attachments') . ' WHERE id = %d', [$id]);
+    }
 
     public static function sale(int $id): ?array
     {

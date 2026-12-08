@@ -104,15 +104,17 @@ final class CsvExport
 
     private static function sales(int $campaignId, ?int $studio): array
     {
-        $rows = [['Invoice date', 'Invoice number', 'Serial number', 'Advisor code', 'Advisor', 'Studio', 'Status', 'Counted', 'Recorded at']];
-        $enr  = [];
-        foreach (Repository::sales($campaignId, $studio) as $s) {
+        $rows = [['Invoice date', 'Invoice number', 'Serial number', 'Advisor code', 'Advisor', 'Studio', 'Status', 'Counted', 'Recorded at', 'Attachments']];
+        $enr   = [];
+        $sales = Repository::sales($campaignId, $studio);
+        $files = Repository::sale_attachments(array_column($sales, 'id'));
+        foreach ($sales as $s) {
             $enr[$s['advisor_id']] = $enr[$s['advisor_id']] ?? Repository::enrollment_for($campaignId, $s['advisor_id']);
             $a      = self::person($s['advisor_id']);
             $rows[] = [
                 $s['invoice_date'], $s['invoice_no'], $s['serial_no'], $a['advisor_code'] ?? '', $a['full_name'] ?? '',
                 self::person($s['studio_id'])['full_name'] ?? '', $s['status'], RewardEngine::counts($enr[$s['advisor_id']], $s) ? 'yes' : 'no',
-                $s['created_at'],
+                $s['created_at'], count($files[$s['id']] ?? []),
             ];
         }
         return $rows;

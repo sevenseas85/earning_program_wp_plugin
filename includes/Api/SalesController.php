@@ -4,6 +4,7 @@ namespace Vorwerk\Portal\Api;
 use Vorwerk\Portal\Data\Audit;
 use Vorwerk\Portal\Data\Repository;
 use Vorwerk\Portal\Engine\RewardEngine;
+use Vorwerk\Portal\Support\PrivateFiles;
 use Vorwerk\Portal\Support\Util;
 
 /** Sales (spec §6): one row = one TM7 serial number. No DELETE: Admin voids. */
@@ -16,6 +17,31 @@ final class SalesController extends BaseController
         $this->route('/sales', 'GET', [$this, 'index'], [$this, 'can_view']);
         $this->route('/sales', 'POST', [$this, 'create'], [$this, 'can_create_for']);
         $this->route('/sales/(?P<id>\d+)', 'PATCH', [$this, 'update'], [$this, 'can_manage']);
+        $this->route('/sales/(?P<id>\d+)/attachments/(?P<aid>\d+)', 'GET', [$this, 'download'], [$this, 'can_download']);
+    }
+
+    /** Invoice files: Admin / Sale Admin, or the Studio Owner of the sale. Advisors never. */
+    public function can_download(\WP_REST_Request $r)
+    {
+        $s = Repository::sale((int) $r['id']);
+        return ($s && $this->sees_files($s['studio_id'])) ? true : $this->auth_error();
+    }
+
+    private function sees_files(int $studioId): bool
+    {
+        if ($this->sees_all()) {
+            return true;
+        }
+        $me = $this->owner();
+        return $me && $me['id'] === $studioId;
+    }
+
+    public function download(\WP_REST_Request $r)
+    {
+        $a = Repository::sale_attachment((int) $r['aid']);
+        if (!$a || $a['sale_id'] !== (int) $r['id'] || !PrivateFiles::send($a)) {
+            return $this->error('vw_not_found', 'File not found.', 404);
+        }
     }
 
     /** A Studio Owner may only create sales for its own downline. */
@@ -29,7 +55,7 @@ final class SalesController extends BaseController
         return ($me && $advisor && $advisor['role_type'] === 'vw_advisor' && $advisor['parent_studio_id'] === $me['id']) ? true : $this->auth_error();
     }
 
-    private function present(array $s, array &$names): array
+    private function present(array $s, array &$names, ?array $files = null): array
     {
         $enrollment = Repository::enrollment_for($s['campaign_id'], $s['advisor_id']);
         $names[$s['advisor_id']] ??= Repository::profile($s['advisor_id'])['full_name'] ?? '';
@@ -37,7 +63,21 @@ final class SalesController extends BaseController
             'id' => $s['id'], 'advisor_id' => $s['advisor_id'], 'advisor_name' => $names[$s['advisor_id']], 'studio_id' => $s['studio_id'],
             'invoice_date' => $s['invoice_date'], 'invoice_no' => $s['invoice_no'], 'serial_no' => $s['serial_no'],
             'status' => $s['status'], 'counted' => RewardEngine::counts($enrollment, $s), 'notes' => $s['notes'], 'created_at' => $s['created_at'],
-        ];
+        ] + ($files === null ? [] : ['attachments' => array_map(static fn($a) => ['id' => $a['id'], 'name' => $a['original_name']], $files)]);
+    }
+
+    /** Attachments of the listed sales, keyed by sale id; null for a sale whose files the user may not see. */
+    private function files_for(array $sales): array
+    {
+        $all   = $this->sees_all();
+        $mine  = $all ? 0 : (int) ($this->owner()['id'] ?? 0);
+        $ids   = array_column(array_filter($sales, static fn($s) => $all || ($mine && $s['studio_id'] === $mine)), 'id');
+        $files = Repository::sale_attachments($ids);
+        $out   = [];
+        foreach ($sales as $s) {
+            $out[$s['id']] = in_array($s['id'], $ids, true) ? ($files[$s['id']] ?? []) : null;
+        }
+        return $out;
     }
 
     public function index(\WP_REST_Request $r)
@@ -62,8 +102,10 @@ final class SalesController extends BaseController
         }
         $names = [];
         $out   = [];
-        foreach (Repository::sales($campaign['id'], $studio, $advisor) as $s) {
-            $out[] = $this->present($s, $names);
+        $sales = Repository::sales($campaign['id'], $studio, $advisor);
+        $files = $this->files_for($sales);
+        foreach ($sales as $s) {
+            $out[] = $this->present($s, $names, $files[$s['id']]);
         }
         return rest_ensure_response($out);
     }
@@ -85,6 +127,9 @@ final class SalesController extends BaseController
 
     public function create(\WP_REST_Request $r)
     {
+        if (PrivateFiles::body_too_large()) {
+            return $this->error('vw_too_large', sprintf(__('The upload is larger than the server accepts (%s). Attach smaller files.', 'vorwerk-earning-portal'), ini_get('post_max_size')), 413);
+        }
         $admin    = $this->is_admin();
         $reason   = $this->reason($r);
         $today    = Util::today();
@@ -135,6 +180,18 @@ final class SalesController extends BaseController
             }
         }
 
+        // The invoice file is required; Admin may save without one by giving a reason.
+        $files = PrivateFiles::normalise($_FILES['attachments'] ?? null);
+        if (!$files) {
+            $missing = __('Attach at least one invoice file (PDF, JPG or PNG).', 'vorwerk-earning-portal');
+            if ($admin) {
+                $override[] = $missing;
+            } else {
+                $errors[] = $missing;
+            }
+        }
+        $errors = array_merge($errors, PrivateFiles::validate($files));
+
         // Entry closes with the campaign lock and the Advisor's window; Admin can still record with a reason.
         if ($campaign['status'] !== 'active' || ($campaign['lock_date'] && Util::now() >= $campaign['lock_date'])) {
             $override[] = __('Sales entry is locked for this campaign.', 'vorwerk-earning-portal');
@@ -155,7 +212,8 @@ final class SalesController extends BaseController
             );
         }
         if ($r->get_param('dry_run')) {
-            return rest_ensure_response(['ok' => true, 'warnings' => $warnings, 'advisor_name' => $advisor['full_name'], 'campaign_name' => $campaign['campaign_name'], 'invoice_date' => $date, 'invoice_no' => $invoice, 'serials' => $serials]);
+            return rest_ensure_response(['ok' => true, 'warnings' => $warnings, 'advisor_name' => $advisor['full_name'], 'campaign_name' => $campaign['campaign_name'], 'invoice_date' => $date, 'invoice_no' => $invoice, 'serials' => $serials,
+                'files' => array_map(static fn($f) => sanitize_file_name((string) $f['name']), $files)]);
         }
 
         $now = Util::now();
@@ -174,6 +232,24 @@ final class SalesController extends BaseController
             $ids[] = $id;
             Audit::log('sales.create', 'vw_sales_ledger', $id, null,
                 ['advisor_id' => $advisor['id'], 'invoice_date' => $date, 'invoice_no' => $invoice, 'serial_no' => $serial], null, $reason);
+        }
+        // Each file is stored once and linked to every sale row of this invoice.
+        $stored = [];
+        foreach ($files as $file) {
+            $row = PrivateFiles::store($file);
+            $ok  = (bool) $row;
+            if ($row) {
+                $stored[] = $row['stored_path'];
+                foreach ($ids as $saleId) {
+                    $ok = $ok && Repository::insert('sale_attachments', $row + ['sale_id' => $saleId, 'uploaded_by' => get_current_user_id(), 'created_at' => $now]);
+                }
+            }
+            if (!$ok) {
+                Repository::rollback();
+                array_map([PrivateFiles::class, 'remove'], $stored);
+                return $this->error('vw_files', __('The attachments could not be saved.', 'vorwerk-earning-portal'), 500);
+            }
+            Audit::log('sales.attachment', 'vw_sales_ledger', $ids[0], null, ['name' => $row['original_name'], 'sha256' => $row['sha256'], 'sales' => $ids], null, $reason);
         }
         Repository::commit();
         (new RewardEngine())->sync_advisor($campaign['id'], $advisor['id']);
@@ -248,6 +324,7 @@ final class SalesController extends BaseController
             }
         }
         $names = [];
-        return rest_ensure_response($this->present(Repository::sale($s['id']), $names));
+        $sale  = Repository::sale($s['id']);
+        return rest_ensure_response($this->present($sale, $names, $this->files_for([$sale])[$sale['id']]));
     }
 }

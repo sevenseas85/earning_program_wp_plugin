@@ -142,6 +142,8 @@ abstract class BaseController
             'start_date' => substr($c['start_date'], 0, 10), 'end_date' => substr($c['end_date'], 0, 10),
             'enroll_open_date' => $c['enroll_open_date'], 'enroll_close_date' => $c['enroll_close_date'], 'lock_date' => $c['lock_date'],
             'enroll_period_strict' => $c['enroll_period_strict'],
+            'window_cap_at_end' => (int) ($c['window_cap_at_end'] ?? 0),
+            'enroll_backdate_days' => isset($c['enroll_backdate_days']) ? (int) $c['enroll_backdate_days'] : null,
         ];
     }
 

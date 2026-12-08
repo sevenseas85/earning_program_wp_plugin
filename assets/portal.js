@@ -38,10 +38,13 @@ document.addEventListener('alpine:init', () => {
 
     enroll: blankEnroll(),
     files: [],
+    saleFiles: [],
     review: null,
     sale: blankSale(),
     saleReview: null,
     formErr: '',
+    menuOpen: false,
+    pw: { current: '', next: '', confirm: '' },
 
     unread: 0,      // notification badge
     notes: [],      // notifications loaded in the Notifications tab
@@ -169,6 +172,19 @@ document.addEventListener('alpine:init', () => {
       this.info = '';
     },
 
+    async changePassword() {
+      this.formErr = '';
+      this.done = '';
+      if (this.pw.next.length < 8) { this.formErr = this.t('pw_short'); return; }
+      if (this.pw.next !== this.pw.confirm) { this.formErr = this.t('pw_mismatch'); return; }
+      await this.run(async () => {
+        const d = await this.api('POST', 'auth/change-password', { current: this.pw.current, new: this.pw.next, confirm: this.pw.confirm });
+        if (d.nonce) this.nonce = d.nonce;
+        this.pw = { current: '', next: '', confirm: '' };
+        this.done = this.t('pw_changed');
+      }, 'formErr');
+    },
+
     async logout() {
       try { await this.api('POST', 'auth/logout'); } catch (e) { /* ignore */ }
       window.location.reload();
@@ -212,13 +228,17 @@ document.addEventListener('alpine:init', () => {
       this.enroll = blankEnroll();
       this.files = [];
       this.sale = blankSale();
+      this.saleFiles = [];
       this.reason = '';
       if (this.$refs.enrollForm) this.$refs.enrollForm.reset();
+      if (this.$refs.saleForm) this.$refs.saleForm.reset();
       return this.openTab('dashboard');
     },
 
     async openTab(t) {
       this.tab = t;
+      this.menuOpen = false;
+      if (t !== 'password') this.pw = { current: '', next: '', confirm: '' };
       this.done = '';
       this.error = '';
       this.formErr = '';
@@ -282,7 +302,23 @@ document.addEventListener('alpine:init', () => {
     locked(field) { return !!this.picked && (field === 'email' || (!this.isAdmin && !!this.picked[field])); },
     get enrollProgram() { return this.campaigns.find(c => String(c.id) === String(this.enroll.campaign_id)) || null; },
     /** Enroll date limits for a program with a strict period. */
-    get enrollMin() { const c = this.enrollProgram; return c && c.enroll_period_strict ? c.enroll_open_date : ''; },
+    get enrollMin() {
+      const c = this.enrollProgram;
+      let min = c && c.enroll_period_strict ? c.enroll_open_date : '';
+      // Studio Owners may go back at most N days (Admin is not limited).
+      if (c && c.enroll_backdate_days !== null && c.enroll_backdate_days !== undefined && !this.isAdmin) {
+        const d = new Date(this.today + 'T00:00:00Z');
+        d.setUTCDate(d.getUTCDate() - Number(c.enroll_backdate_days));
+        const back = d.toISOString().slice(0, 10);
+        if (back > min) min = back;
+      }
+      return min;
+    },
+    /** A program whose enrollment period has not started yet: no enroll date can be picked. */
+    get enrollNotOpen() {
+      const c = this.enrollProgram;
+      return c && c.enroll_period_strict && c.enroll_open_date > this.today ? this.t('enroll_opens', this.d(c.enroll_open_date)) : '';
+    },
     get enrollMax() {
       const c = this.enrollProgram;
       return c && c.enroll_period_strict && c.enroll_close_date < this.today ? c.enroll_close_date : this.today;
@@ -308,16 +344,20 @@ document.addEventListener('alpine:init', () => {
       if (l.status === 'achieved') return this.t('achieved') + (l.achieved_on ? ' · ' + this.d(l.achieved_on) : '');
       if (l.status === 'in_progress') return this.t('to_go', l.remaining, l.days_left);
       if (l.status === 'expired') return this.t('window_closed');
+      if (l.status === 'closed') return this.t('st_closed');
       return this.st(l.status);
     },
     hasVoucher(v) { return this.dash.awards.some(a => a.category === v.category); },
 
     // ------------------------------------------------------------ enrollment
-    pickFiles(e) {
-      this.files = Array.from(e.target.files || []);
+    pickFiles(e) { this.files = this.checkFiles(e); },
+    /** Same limits as the server: 5 files, 20 MB each. */
+    checkFiles(e) {
+      const files = Array.from(e.target.files || []);
       this.formErr = '';
-      if (this.files.length > 5) this.formErr = this.t('max_files');
-      else if (this.files.some(f => f.size > 20 * 1024 * 1024)) this.formErr = this.t('max_size');
+      if (files.length > 5) this.formErr = this.t('max_files');
+      else if (files.some(f => f.size > 20 * 1024 * 1024)) this.formErr = this.t('max_size');
+      return files;
     },
     enrollData(dryRun) {
       const data = new FormData();
@@ -356,16 +396,28 @@ document.addEventListener('alpine:init', () => {
     },
 
     // ----------------------------------------------------------------- sales
+    pickSaleFiles(e) { this.saleFiles = this.checkFiles(e); },
+    saleData(dryRun) {
+      const data = new FormData();
+      ['advisor_id', 'invoice_date', 'invoice_no'].forEach(k => data.append(k, this.sale[k]));
+      this.sale.serials.forEach(s => data.append('serials[]', s));
+      this.saleFiles.forEach(f => data.append('attachments[]', f));
+      data.append('reason', this.reason);
+      if (dryRun) data.append('dry_run', '1');
+      return data;
+    },
     reviewSale() {
       this.done = '';
       return this.run(async () => {
-        this.saleReview = await this.api('POST', 'sales', { ...this.sale, reason: this.reason, dry_run: 1 });
+        this.saleReview = await this.api('POST', 'sales', this.saleData(true));
       }, 'formErr');
     },
     submitSale() {
       return this.run(async () => {
-        const d = await this.api('POST', 'sales', { ...this.sale, reason: this.reason });
+        const d = await this.api('POST', 'sales', this.saleData(false));
         this.sale = blankSale();
+        this.saleFiles = [];
+        this.$refs.saleForm.reset();
         this.reason = '';
         this.saleReview = null;
         this.done = this.t('sales_saved', d.created);
@@ -374,9 +426,9 @@ document.addEventListener('alpine:init', () => {
     },
 
     /** Downloads need the REST nonce, so fetch as a blob. */
-    download(enrollmentId, file) {
+    download(path, file) {
       return this.run(async () => {
-        const res = await this.request('GET', 'enrollments/' + enrollmentId + '/attachments/' + file.id);
+        const res = await this.request('GET', path);
         const url = URL.createObjectURL(await res.blob());
         const a = document.createElement('a');
         a.href = url;

@@ -17,6 +17,8 @@ defined('ABSPATH') || exit;
         <label>Program start<input type="date" x-model="form.start_date" required></label>
         <label>Program end<input type="date" x-model="form.end_date" required></label>
         <label>Lock date <small>(Studio Owner entry stops)</small><input type="date" x-model="form.lock_date" required></label>
+        <label>Enroll date at most N days back <small>(Studio Owners; empty = no limit)</small><input type="number" min="0" max="365" step="1" x-model="form.enroll_backdate_days"></label>
+        <label><input type="checkbox" :checked="!!form.window_cap_at_end" @change="form.window_cap_at_end = $event.target.checked ? 1 : 0"> Windows end at the program end date</label>
         <label>Status<select x-model="form.status"><option value="draft">Draft</option><option value="active">Active</option><option value="locked">Locked</option><option value="archived">Archived</option></select></label>
       </div>
       <p x-show="!ro"><button class="button button-primary" :disabled="busy">Save campaign</button></p>

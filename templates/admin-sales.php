@@ -9,7 +9,7 @@ defined('ABSPATH') || exit;
   <div class="vw-errs" x-show="err" x-text="err"></div>
   <?php require __DIR__ . '/admin-program.php'; ?>
 
-  <form class="vw-card" @submit.prevent="add()" x-show="!ro">
+  <form class="vw-card" @submit.prevent="add($event)" x-show="!ro">
     <h2>Record sales</h2>
     <div class="vw-grid">
       <label>AD name
@@ -21,6 +21,7 @@ defined('ABSPATH') || exit;
       <label>Invoice Date<input type="date" x-model="form.invoice_date" :max="today" required></label>
       <label>Invoice Number<input type="text" x-model="form.invoice_no" maxlength="50" required></label>
       <label>Serial Number(s) <small>(one per line)</small><textarea x-model="form.serials" rows="3" required></textarea></label>
+      <label>Invoice files <small>(PDF, JPG or PNG; without a file give an override reason)</small><input type="file" accept=".pdf,.jpg,.jpeg,.png" multiple></label>
       <label>Override reason <small>(only if outside the rules)</small><input type="text" x-model="form.reason" maxlength="255"></label>
     </div>
     <p><button class="button button-primary" :disabled="busy">Save sales</button></p>
@@ -48,16 +49,17 @@ defined('ABSPATH') || exit;
   <div class="vw-card">
     <div class="vw-toolbar"><input type="search" placeholder="Search serial, invoice, AD name…" x-model="search"> <?php \Vorwerk\Portal\Admin\AdminPages::export_button('sales'); ?></div>
     <table class="widefat striped">
-      <thead><tr><th>Invoice date</th><th>Invoice number</th><th>Serial number</th><th>AD name</th><th>Status</th><th></th></tr></thead>
+      <thead><tr><th>Invoice date</th><th>Invoice number</th><th>Serial number</th><th>AD name</th><th>Status</th><th>Files</th><th></th></tr></thead>
       <tbody>
         <template x-for="s in filtered" :key="s.id">
           <tr>
             <td x-text="s.invoice_date"></td><td x-text="s.invoice_no"></td><td x-text="s.serial_no"></td><td x-text="s.advisor_name"></td>
             <td><span class="vw-badge" :class="s.status==='valid' ? 'active' : 'archived'" x-text="s.status === 'valid' && !s.counted ? 'valid, not counted' : s.status"></span></td>
+            <td><template x-for="f in (s.attachments || [])" :key="f.id"><div><a href="#" x-text="f.name" @click.prevent="download(s.id, f)"></a></div></template></td>
             <td><a href="#" x-show="!ro" @click.prevent="edit={...s, reason:''}">Edit / void</a></td>
           </tr>
         </template>
-        <tr x-show="!filtered.length"><td colspan="6">No sales.</td></tr>
+        <tr x-show="!filtered.length"><td colspan="7">No sales.</td></tr>
       </tbody>
     </table>
   </div>

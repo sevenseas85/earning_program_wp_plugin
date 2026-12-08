@@ -161,6 +161,10 @@
 .vw-portal .head-actions { display: flex; align-items: center; gap: var(--sp-3); }
 .vw-portal .bell { display: inline-flex; align-items: center; gap: var(--sp-1); background: var(--color-white); color: var(--color-ink); border: var(--border) solid var(--color-line); border-radius: var(--radius-pill); padding: var(--sp-2) var(--sp-3); cursor: pointer; font: inherit; }
 .vw-portal .bell:hover, .vw-portal .bell:focus-visible { border-color: var(--color-brand); color: var(--color-brand-dark); }
+.vw-portal .account { position: relative; }
+.vw-portal .account-menu { position: absolute; right: 0; top: calc(100% + var(--sp-2)); z-index: 20; min-width: 12rem; display: flex; flex-direction: column; background: var(--color-white); border: var(--border) solid var(--color-line); border-radius: var(--radius); box-shadow: 0 6px 20px rgba(0,0,0,.12); padding: var(--sp-1) 0; }
+.vw-portal .account-menu button { background: none; border: 0; text-align: left; padding: var(--sp-2) var(--sp-4); font: inherit; color: var(--color-ink); cursor: pointer; }
+.vw-portal .account-menu button:hover, .vw-portal .account-menu button:focus-visible { background: var(--color-line); color: var(--color-brand-dark); }
 .vw-portal .bell-on { color: var(--color-brand-dark); border-color: var(--color-brand); }
 .vw-portal .bell-count, .vw-portal .tab-count { display: inline-block; min-width: var(--sp-5); padding: 0 var(--sp-2); border-radius: var(--radius-pill); background: var(--color-error); color: var(--color-white); font-size: var(--fs-xs); font-weight: var(--fw-bold); line-height: var(--lh-body); text-align: center; }
 .vw-portal .tab-count { margin-left: var(--sp-2); }
