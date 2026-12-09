@@ -59,7 +59,24 @@ final class AdminController extends BaseController
         $back   = $r->get_param('enroll_backdate_days');
         $back   = ($back === null || $back === '') ? null : $back;
         $cap    = (int) (bool) $r->get_param('window_cap_at_end');
+        $strict = (int) (bool) $r->get_param('enroll_period_strict');
+        $rawOpen  = trim((string) $r->get_param('enroll_open_date'));
+        $rawClose = trim((string) $r->get_param('enroll_close_date'));
+        $open   = $rawOpen === '' ? null : Util::date(substr($rawOpen, 0, 10));
+        $close  = $rawClose === '' ? null : Util::date(substr($rawClose, 0, 10));
         $errors = [];
+        if ($rawOpen !== '' && !$open) {
+            $errors[] = 'Enrollment opens: enter a valid date or leave it empty.';
+        }
+        if ($rawClose !== '' && !$close) {
+            $errors[] = 'Enrollment expires: enter a valid date or leave it empty.';
+        }
+        if ($open && $close && $close < $open) {
+            $errors[] = 'The enrollment expiry date must not be before the enrollment opening date.';
+        }
+        if ($strict && (!$open || !$close)) {
+            $errors[] = 'Set both enrollment dates, or untick "Enforce enrollment period".';
+        }
         if ($back !== null && (!is_numeric($back) || (int) $back != $back || (int) $back < 0 || (int) $back > 365)) {
             $errors[] = 'Enroll date limit must be a whole number of days between 0 and 365, or empty.';
         }
@@ -87,6 +104,7 @@ final class AdminController extends BaseController
             'campaign_name' => $name, 'start_date' => "{$start} 00:00:00", 'end_date' => "{$end} 23:59:59",
             'lock_date' => "{$lock} 00:00:00", 'status' => $status,
             'window_cap_at_end' => $cap, 'enroll_backdate_days' => $back === null ? null : (int) $back,
+            'enroll_open_date' => $open, 'enroll_close_date' => $close, 'enroll_period_strict' => $strict,
         ];
         Repository::update('campaigns', $data + ['updated_at' => Util::now()], ['id' => $c['id']]);
         Audit::log('campaign.update', 'vw_campaigns', $c['id'], array_intersect_key($c, $data), $data, null, $this->reason($r));

@@ -75,6 +75,9 @@ final class Plugin
         if ($from && version_compare($from, '2.3.0', '<')) {
             Schema::set_welcome_cutoff();
         }
+        if ($from && version_compare($from, '2.9.0', '<')) {
+            Schema::set_jan_enroll_expiry();
+        }
         Roles::install();
         update_option('vw_ep_db_version', VW_EP_VERSION);
     }

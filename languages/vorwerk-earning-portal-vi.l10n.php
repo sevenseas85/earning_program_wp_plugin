@@ -199,6 +199,7 @@ return [
         'Enroll date can only be chosen within the last %s days.' => 'Ngày đăng ký chỉ được chọn trong vòng %s ngày gần nhất.',
         'Program completed' => 'Đã hoàn thành chương trình',
         'Invoice attachments' => 'Tệp đính kèm hóa đơn',
+        'Enrollment for this program closed on %s.' => 'Chương trình này đã đóng đăng ký từ ngày %s.',
         'This program opens for enrollment on %s.' => 'Chương trình này mở đăng ký từ ngày %s.',
         'Invoice photo or PDF · up to 5 files · 20 MB each' => 'Ảnh hoặc PDF hóa đơn · tối đa 5 tệp · mỗi tệp 20 MB',
         'Attach at least one invoice file (PDF, JPG or PNG).' => 'Vui lòng đính kèm ít nhất một tệp hóa đơn (PDF, JPG hoặc PNG).',

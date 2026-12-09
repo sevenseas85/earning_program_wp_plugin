@@ -244,7 +244,8 @@ defined('ABSPATH') || exit;
         <div class="form-row">
           <label class="field"><?php esc_html_e('Contract signing date', 'vorwerk-earning-portal'); ?>*<input class="input" type="date" x-model="enroll.contract_signed_date" :max="today" required></label>
           <label class="field"><?php esc_html_e('Enroll date', 'vorwerk-earning-portal'); ?>*<input class="input" type="date" x-model="enroll.enroll_date" :min="enrollMin" :max="enrollMax" required>
-            <span class="field-hint" x-show="enrollNotOpen" x-text="enrollNotOpen"></span></label>
+            <span class="field-hint" x-show="enrollNotOpen" x-text="enrollNotOpen"></span>
+            <span class="msg-error" x-show="enrollClosed" x-text="enrollClosed" role="alert"></span></label>
         </div>
         <label class="field">
           <span><?php esc_html_e('Contract attachments', 'vorwerk-earning-portal'); ?>* <span class="field-hint"><?php esc_html_e('PDF, JPG or PNG · up to 5 files · 20 MB each', 'vorwerk-earning-portal'); ?></span></span>
@@ -255,7 +256,7 @@ defined('ABSPATH') || exit;
           <input class="input" type="text" x-model="reason" maxlength="255">
         </label>
         <p class="msg-error" x-show="formErr" x-text="formErr" role="alert"></p>
-        <div class="form-row"><button class="button-primary" type="submit" :disabled="busy"><?php esc_html_e('Review', 'vorwerk-earning-portal'); ?></button></div>
+        <div class="form-row"><button class="button-primary" type="submit" :disabled="busy || !!enrollClosed"><?php esc_html_e('Review', 'vorwerk-earning-portal'); ?></button></div>
       </form>
 
       <template x-if="review">

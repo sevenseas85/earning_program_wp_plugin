@@ -116,12 +116,21 @@ final class EnrollmentController extends BaseController
         if (is_wp_error($campaign)) {
             return $campaign;
         }
+        if (!$this->is_admin() && self::closed($campaign, Util::today())) {
+            return rest_ensure_response([]);
+        }
         $studioId = $this->is_admin() ? (int) $r->get_param('studio_id') : $this->owner()['id'];
         // Admin may omit the studio to list everyone; a Studio Owner always has its own id here.
         $advisors = $studioId ? Repository::advisors_of($studioId) : Repository::profiles(['role_type' => 'vw_advisor']);
         $rows     = array_filter($advisors, static fn($a) => $a['status'] === 'active'
             && !Repository::live_enrollment($a['id']) && !Repository::enrollment_for($campaign['id'], $a['id']));
         return rest_ensure_response(array_values(array_map([$this, 'public_profile'], $rows)));
+    }
+
+    /** True once today is past the program's enrollment expiry date (only for programs with a strict period). */
+    private static function closed(array $campaign, string $today): bool
+    {
+        return !empty($campaign['enroll_period_strict']) && !empty($campaign['enroll_close_date']) && $today > $campaign['enroll_close_date'];
     }
 
     public function create(\WP_REST_Request $r)
@@ -207,6 +216,11 @@ final class EnrollmentController extends BaseController
                 __('Enroll date for this program must be between %1$s and %2$s.', 'vorwerk-earning-portal'),
                 Util::human_date($campaign['enroll_open_date']), Util::human_date($campaign['enroll_close_date'])
             );
+        }
+        // Enrollment expiry (set by Admin under Campaign): after the close date a Studio Owner cannot enroll at all,
+        // whatever enroll date is typed. Admin is exempt.
+        if (!$admin && self::closed($campaign, $today)) {
+            $errors[] = sprintf(__('Enrollment for this program closed on %s.', 'vorwerk-earning-portal'), Util::human_date($campaign['enroll_close_date']));
         }
         // Studio Owners may back-date the enroll date by a few days only (Admin is not limited).
         if (!$admin && $campaign['enroll_backdate_days'] !== null && $d['enroll_date']

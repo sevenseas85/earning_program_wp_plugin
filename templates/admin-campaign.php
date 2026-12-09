@@ -16,7 +16,10 @@ defined('ABSPATH') || exit;
         <label>Name<input type="text" x-model="form.name" required></label>
         <label>Program start<input type="date" x-model="form.start_date" required></label>
         <label>Program end<input type="date" x-model="form.end_date" required></label>
-        <label>Lock date <small>(Studio Owner entry stops)</small><input type="date" x-model="form.lock_date" required></label>
+        <label>Lock date <small>(sales entry stops)</small><input type="date" x-model="form.lock_date" required></label>
+        <label>Enrollment opens <small>(first enroll date allowed)</small><input type="date" x-model="form.enroll_open_date"></label>
+        <label>Enrollment expires <small>(Studio Owners cannot enroll after this date; Admin can)</small><input type="date" x-model="form.enroll_close_date"></label>
+        <label><input type="checkbox" :checked="!!form.enroll_period_strict" @change="form.enroll_period_strict = $event.target.checked ? 1 : 0"> Enforce enrollment period (enroll date inside it; no Studio Owner enrollment after expiry)</label>
         <label>Enroll date at most N days back <small>(Studio Owners; empty = no limit)</small><input type="number" min="0" max="365" step="1" x-model="form.enroll_backdate_days"></label>
         <label><input type="checkbox" :checked="!!form.window_cap_at_end" @change="form.window_cap_at_end = $event.target.checked ? 1 : 0"> Windows end at the program end date</label>
         <label>Status<select x-model="form.status"><option value="draft">Draft</option><option value="active">Active</option><option value="locked">Locked</option><option value="archived">Archived</option></select></label>

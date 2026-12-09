@@ -319,6 +319,11 @@ document.addEventListener('alpine:init', () => {
       const c = this.enrollProgram;
       return c && c.enroll_period_strict && c.enroll_open_date > this.today ? this.t('enroll_opens', this.d(c.enroll_open_date)) : '';
     },
+    /** Past the program's enrollment expiry: a Studio Owner cannot enroll any more (Admin can). */
+    get enrollClosed() {
+      const c = this.enrollProgram;
+      return !this.isAdmin && c && c.enroll_period_strict && c.enroll_close_date && c.enroll_close_date < this.today ? this.t('enroll_closed', this.d(c.enroll_close_date)) : '';
+    },
     get enrollMax() {
       const c = this.enrollProgram;
       return c && c.enroll_period_strict && c.enroll_close_date < this.today ? c.enroll_close_date : this.today;

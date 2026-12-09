@@ -3,7 +3,7 @@ Tags: earning, rewards, sales, enrollment
 Requires at least: 5.8
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 2.8.0
+Stable tag: 2.9.0
 License: GPLv2 or later
 
 Studio Owner / Advisor Earning Programs (TM7): enrollment, serial-number sales, rewards, email-OTP login.
@@ -23,6 +23,10 @@ Requirements: WordPress 5.8+, PHP 7.4+, MySQL 5.6.5+ or MariaDB 10.0+ (InnoDB).
 Later versions appear under Dashboard → Updates like any other plugin, and the auto-update toggle works.
 
 == Changelog ==
+
+= 2.9.0 =
+* Admin can set when Studio Owner enrollment stops (Campaign & Rules: "Enrollment opens", "Enrollment expires", "Enforce enrollment period"). After the expiry date a Studio Owner cannot enroll Advisors, even with a back-dated enroll date; Admin still can. The Enroll form shows a closed notice.
+* January 2027 program: Studio Owner enrollment stops after 16/01/2027 (updated only if the date is still the original 15/04/2027).
 
 = 2.8.0 =
 * Import / Export: new "Clear Advisors and sales data" (Admin only, type DELETE to confirm). Deletes every Advisor and their WordPress login, enrollments, contract files, sales, invoice files, rewards and notifications. Studio Owners, Admins, Sale Admins, programs, rules and settings are kept; the audit log records who cleared the data.

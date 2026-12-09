@@ -242,6 +242,16 @@ final class Schema
             && $has('sale_attachments', 'sha256') !== null;
     }
 
+    /** 2.9.0: Studio Owners stop enrolling after 16/01/2027 in the January program. Only if Admin has not changed it. */
+    public static function set_jan_enroll_expiry(): void
+    {
+        global $wpdb;
+        $wpdb->query($wpdb->prepare(
+            'UPDATE ' . self::table('campaigns') . ' SET enroll_close_date = %s WHERE campaign_code = %s AND enroll_close_date = %s',
+            '2027-01-16', self::JAN_CODE, '2027-04-15'
+        ));
+    }
+
     /** Welcome Packages marked "sent" before delivery was tracked on the award (idempotent). */
     public static function backfill_delivery(): void
     {
@@ -306,7 +316,7 @@ final class Schema
             'start_date'           => '2027-01-01 00:00:00',
             'end_date'             => '2027-04-15 23:59:59',
             'enroll_open_date'     => '2027-01-01',
-            'enroll_close_date'    => '2027-04-15',
+            'enroll_close_date'    => '2027-01-16',
             'enroll_period_strict' => 1,
             'window_cap_at_end'    => 1,
             'enroll_backdate_days' => 10,

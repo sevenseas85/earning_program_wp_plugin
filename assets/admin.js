@@ -57,7 +57,7 @@
       async init() { await this.run(() => this.reload()); },
       async reload() { this.form = null; this.rules = []; this.apply(await api('GET', this.scoped('admin/campaign'))); },
       apply(d) {
-        this.form = { ...d.campaign, lock_date: (d.campaign.lock_date || '').slice(0, 10) };
+        this.form = { ...d.campaign, lock_date: (d.campaign.lock_date || '').slice(0, 10), enroll_open_date: d.campaign.enroll_open_date || '', enroll_close_date: d.campaign.enroll_close_date || '' };
         this.rules = d.rules;
         this.welcomeCount = d.welcome_count;
         const c = this.programs.find((x) => x.id === d.campaign.id);

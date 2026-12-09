@@ -20,6 +20,7 @@ final class Strings
             'achieved'         => __('Achieved', 'vorwerk-earning-portal'),
             'to_go'            => __('%s to go · %s day(s) left', 'vorwerk-earning-portal'),
             'window_closed'    => __('Window closed', 'vorwerk-earning-portal'),
+            'enroll_closed'    => __('Enrollment for this program closed on %s.', 'vorwerk-earning-portal'),
             'enroll_opens'     => __('This program opens for enrollment on %s.', 'vorwerk-earning-portal'),
             'progress_line'    => __('%s / %s TM7 · enrolled %s · window ends %s', 'vorwerk-earning-portal'),
             'voucher_count'    => __('%s Advisor(s) with a qualifying sale between %s and %s', 'vorwerk-earning-portal'),
