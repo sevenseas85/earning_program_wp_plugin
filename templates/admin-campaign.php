@@ -39,13 +39,13 @@ defined('ABSPATH') || exit;
         <label>Label<input type="text" x-model="r.rule_label" maxlength="150" required></label>
         <label>Reward / gift name<input type="text" x-model="r.reward_item_name" maxlength="150"></label>
         <label>Reward value<input type="number" min="0" step="1" x-model="r.reward_value" required></label>
-        <label x-show="r.reward_category==='tm7_device'">Price excl. VAT (information)<input type="number" min="0" step="1" x-model="r.reward_unit_cost_excl_vat"></label>
-        <label x-show="r.metric_basis!=='enrollment'"><span x-text="r.metric_basis==='active_advisors_count' ? 'Advisors needed' : 'TM7 needed'"></span><input type="number" min="1" x-model="r.min_units"></label>
-        <label x-show="r.metric_basis==='enrollment'">Enrolled on or before <small>(empty = no limit)</small><input type="date" x-model="r.fixed_window_end"></label>
-        <label x-show="r.metric_basis==='active_advisors_count'">TM7 per Advisor<input type="number" min="1" x-model="r.qualifier_min_units"></label>
-        <label x-show="r.metric_basis==='personal_units'">Window (days from enroll)<input type="number" min="1" x-model="r.window_days"></label>
-        <label x-show="r.metric_basis==='active_advisors_count'">Fixed window from<input type="date" x-model="r.fixed_window_start"></label>
-        <label x-show="r.metric_basis==='active_advisors_count'">Fixed window to<input type="date" x-model="r.fixed_window_end"></label>
+        <label x-show="r.reward_category==='tm7_device'">Price excl. VAT (information)<input type="number" min="0" step="1" x-model="r.reward_unit_cost_excl_vat" :disabled="r.reward_category!=='tm7_device'"></label>
+        <label x-show="r.metric_basis!=='enrollment'"><span x-text="r.metric_basis==='active_advisors_count' ? 'Advisors needed' : 'TM7 needed'"></span><input type="number" min="1" x-model="r.min_units" :disabled="r.metric_basis==='enrollment'"></label>
+        <label x-show="r.metric_basis==='enrollment'">Enrolled on or before <small>(empty = no limit)</small><input type="date" x-model="r.fixed_window_end" :disabled="r.metric_basis!=='enrollment'"></label>
+        <label x-show="r.metric_basis==='active_advisors_count'">TM7 per Advisor<input type="number" min="1" x-model="r.qualifier_min_units" :disabled="r.metric_basis!=='active_advisors_count'"></label>
+        <label x-show="r.metric_basis==='personal_units'">Window (days from enroll)<input type="number" min="1" x-model="r.window_days" :disabled="r.metric_basis!=='personal_units'"></label>
+        <label x-show="r.metric_basis==='active_advisors_count'">Fixed window from<input type="date" x-model="r.fixed_window_start" :disabled="r.metric_basis!=='active_advisors_count'"></label>
+        <label x-show="r.metric_basis==='active_advisors_count'">Fixed window to<input type="date" x-model="r.fixed_window_end" :disabled="r.metric_basis!=='active_advisors_count'"></label>
       </div>
       <p><label><input type="checkbox" :checked="!!r.is_active" @change="r.is_active = $event.target.checked ? 1 : 0"> Active</label></p>
       <p x-show="!ro"><button class="button" :disabled="busy">Save rule</button></p>
