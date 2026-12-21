@@ -78,6 +78,12 @@ final class Plugin
         if ($from && version_compare($from, '2.9.0', '<')) {
             Schema::set_jan_enroll_expiry();
         }
+        if ($from && version_compare($from, '2.10.0', '<')) {
+            Schema::set_jan_fast_track_dates();
+            if ($jan = Schema::jan_campaign_id()) {
+                (new RewardEngine())->sync_all($jan);
+            }
+        }
         Roles::install();
         update_option('vw_ep_db_version', VW_EP_VERSION);
     }

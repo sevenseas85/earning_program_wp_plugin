@@ -105,7 +105,7 @@ defined('ABSPATH') || exit;
                   <span class="badge" :class="!l.achieved && 'badge-off'" x-text="ruleStatus(l)"></span>
                 </div>
                 <div class="bar"><div class="bar-fill" :style="'width:' + Math.min(100, Math.floor(l.progress * 100 / l.threshold)) + '%'"></div></div>
-                <p class="muted" x-text="t('progress_line', l.progress, l.threshold, d(dash.enrollment.enroll_date), d(l.window_end))"></p>
+                <p class="muted" x-text="t('progress_line', l.progress, l.threshold, d(l.window_start || dash.enrollment.enroll_date), d(l.window_end))"></p>
                 <p class="msg-ok" x-show="dash.awards.some(a => a.rule_id === l.rule_id)">
                   <strong><?php esc_html_e('Qualified for 1 TM7.', 'vorwerk-earning-portal'); ?></strong> <?php esc_html_e('Your Studio Owner provides the TM7.', 'vorwerk-earning-portal'); ?>
                 </p>

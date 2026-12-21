@@ -67,7 +67,7 @@ final class RewardEngine
             $line = [
                 'rule_id' => (int) $r['id'], 'label' => $r['rule_label'], 'metric' => $r['metric_basis'], 'category' => $r['reward_category'],
                 'reward_item_name' => $r['reward_item_name'], 'funded_by' => $r['reward_funded_by'],
-                'threshold' => 1, 'progress' => 0, 'remaining' => 1, 'window_end' => null, 'days_left' => null,
+                'threshold' => 1, 'progress' => 0, 'remaining' => 1, 'window_start' => null, 'window_end' => null, 'days_left' => null,
                 'achieved' => false, 'achieved_on' => null, 'status' => 'not_enrolled',
             ];
             if ($enrollment) {
@@ -80,13 +80,18 @@ final class RewardEngine
                     $line['progress']    = (int) $enrollment['orientation_completed'];
                     $line['achieved_on'] = $line['progress'] ? $enrollment['enroll_date'] : null;
                 } elseif ($r['metric_basis'] === 'personal_units') {
-                    if ($r['window_days'] !== null) {
+                    // Fixed dates (same for every Advisor) take the place of "days from enroll".
+                    if (!empty($r['fixed_window_end'])) {
+                        $end = min($end, $r['fixed_window_end']);
+                    } elseif ($r['window_days'] !== null) {
                         $end = min($end, Util::add_days($enrollment['enroll_date'], (int) $r['window_days']));
                     }
-                    $in                  = array_values(array_filter($counted, static fn($s) => $s['invoice_date'] <= $end));
+                    $start               = max($enrollment['enroll_date'], (string) ($r['fixed_window_start'] ?? ''));
+                    $in                  = array_values(array_filter($counted, static fn($s) => $s['invoice_date'] >= $start && $s['invoice_date'] <= $end));
                     $line['threshold']   = max(1, (int) $r['min_units']);
                     $line['progress']    = count($in);
                     $line['achieved_on'] = $in[$line['threshold'] - 1]['invoice_date'] ?? null;
+                    $line['window_start'] = $start;
                     $line['window_end']  = $end;
                 }
                 $line['remaining'] = max(0, $line['threshold'] - $line['progress']);
@@ -111,17 +116,25 @@ final class RewardEngine
 
     /**
      * End of an Advisor's window: enroll date + the longest TM7 window, never past the program end when the program says so.
-     * (With several TM7 rules, e.g. a Fast Track, the longest one is the overall window.)
+     * (With several TM7 rules, e.g. a Fast Track, the longest one is the overall window; a TM7 rule with a fixed
+     * end date reaches at least that date.)
      */
     public static function window_end(array $campaign, array $rules, string $enrollDate): string
     {
-        $days = 0;
+        $days  = 0;
+        $fixed = '';
         foreach ($rules as $r) {
-            if ($r['reward_category'] === 'tm7_device' && (int) $r['is_active'] && (int) $r['window_days'] > $days) {
+            if ($r['reward_category'] !== 'tm7_device' || !(int) $r['is_active']) {
+                continue;
+            }
+            if (!empty($r['fixed_window_end'])) {
+                $fixed = max($fixed, $r['fixed_window_end']);
+            } elseif ((int) $r['window_days'] > $days) {
                 $days = (int) $r['window_days'];
             }
         }
-        $end = Util::add_days($enrollDate, $days ?: 90);
+        $end = $days || !$fixed ? Util::add_days($enrollDate, $days ?: 90) : '';
+        $end = max($end, $fixed);
         if (!empty($campaign['window_cap_at_end'])) {
             $end = min($end, substr((string) $campaign['end_date'], 0, 10));
         }

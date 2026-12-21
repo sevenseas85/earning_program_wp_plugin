@@ -252,6 +252,33 @@ final class Schema
         ));
     }
 
+    /**
+     * 2.10.0: the January Fast Track runs 01/01–28/02/2027 for every Advisor instead of 45 days from enrollment.
+     * Only if Admin has not changed the rule; the label is renamed only if it is still the seeded one.
+     */
+    public static function set_jan_fast_track_dates(): void
+    {
+        global $wpdb;
+        $rules     = self::table('matrix_rules');
+        $campaigns = self::table('campaigns');
+        $wpdb->query($wpdb->prepare(
+            "UPDATE {$rules} r JOIN {$campaigns} c ON c.id = r.campaign_id
+             SET r.rule_label = IF(r.rule_label = %s, %s, r.rule_label),
+                 r.window_days = NULL, r.fixed_window_start = %s, r.fixed_window_end = %s, r.updated_at = %s
+             WHERE c.campaign_code = %s AND r.metric_basis = 'personal_units' AND r.reward_category = 'tm7_device'
+               AND r.window_days = 45 AND r.fixed_window_start IS NULL AND r.fixed_window_end IS NULL",
+            'Fast Track: bán 4 TM7 trong 45 ngày', 'Fast Track: bán 4 TM7 từ 01/01 đến 28/02/2027',
+            '2027-01-01', '2027-02-28', current_time('mysql'), self::JAN_CODE
+        ));
+    }
+
+    /** The January program's id, or 0. */
+    public static function jan_campaign_id(): int
+    {
+        global $wpdb;
+        return (int) $wpdb->get_var($wpdb->prepare('SELECT id FROM ' . self::table('campaigns') . ' WHERE campaign_code = %s', self::JAN_CODE));
+    }
+
     /** Welcome Packages marked "sent" before delivery was tracked on the award (idempotent). */
     public static function backfill_delivery(): void
     {
@@ -324,7 +351,7 @@ final class Schema
             'status'               => 'draft',
         ], [
             ['Tham gia và hoàn tất đăng ký', 'advisor', 'enrollment', 0, 0, null, '2027-01-01', '2027-01-31', 'milestone_gift', 'Bộ quà chào mừng', 'vvn', 200000, null, 1, 10],
-            ['Fast Track: bán 4 TM7 trong 45 ngày', 'advisor', 'personal_units', 4, 0, 45, null, null, 'tm7_device', '1 Thermomix TM7', 'studio_owner', 1, 29700000, 1, 15],
+            ['Fast Track: bán 4 TM7 từ 01/01 đến 28/02/2027', 'advisor', 'personal_units', 4, 0, null, '2027-01-01', '2027-02-28', 'tm7_device', '1 Thermomix TM7', 'studio_owner', 1, 29700000, 1, 15],
             ['Bán 6 TM7 trong 90 ngày', 'advisor', 'personal_units', 6, 0, 90, null, null, 'tm7_device', '1 Thermomix TM7', 'studio_owner', 1, 29700000, 1, 20],
             ['Bán 1 TM7 trong 60 ngày', 'advisor', 'personal_units', 1, 0, 60, null, null, 'milestone_gift', 'Hộp cơm giữ nhiệt', 'vvn', 1000000, null, 1, 30],
             ['Bán 2 TM7 trong 60 ngày', 'advisor', 'personal_units', 2, 0, 60, null, null, 'milestone_gift', 'Vali', 'vvn', 2500000, null, 1, 40],

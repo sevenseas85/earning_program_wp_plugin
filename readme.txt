@@ -3,7 +3,7 @@ Tags: earning, rewards, sales, enrollment
 Requires at least: 5.8
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 2.9.1
+Stable tag: 2.10.0
 License: GPLv2 or later
 
 Studio Owner / Advisor Earning Programs (TM7): enrollment, serial-number sales, rewards, email-OTP login.
@@ -23,6 +23,10 @@ Requirements: WordPress 5.8+, PHP 7.4+, MySQL 5.6.5+ or MariaDB 10.0+ (InnoDB).
 Later versions appear under Dashboard → Updates like any other plugin, and the auto-update toggle works.
 
 == Changelog ==
+
+= 2.10.0 =
+* TM7 rules (personal units) can use fixed dates: "Fixed window from / to" under Campaign & Rules. With a fixed end date the window is the same for every Advisor, whatever the enroll date; sales still count only from the Advisor's enroll date.
+* January 2027 program: Fast Track (4 TM7) now runs 01/01/2027 – 28/02/2027 for everyone instead of 45 days from enrollment (updated only if Admin had not changed the rule).
 
 = 2.9.1 =
 * Fix: "Save rule" under Campaign & Rules did nothing on most rules (hidden fields blocked the form).

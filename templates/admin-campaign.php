@@ -43,9 +43,9 @@ defined('ABSPATH') || exit;
         <label x-show="r.metric_basis!=='enrollment'"><span x-text="r.metric_basis==='active_advisors_count' ? 'Advisors needed' : 'TM7 needed'"></span><input type="number" min="1" x-model="r.min_units" :disabled="r.metric_basis==='enrollment'"></label>
         <label x-show="r.metric_basis==='enrollment'">Enrolled on or before <small>(empty = no limit)</small><input type="date" x-model="r.fixed_window_end" :disabled="r.metric_basis!=='enrollment'"></label>
         <label x-show="r.metric_basis==='active_advisors_count'">TM7 per Advisor<input type="number" min="1" x-model="r.qualifier_min_units" :disabled="r.metric_basis!=='active_advisors_count'"></label>
-        <label x-show="r.metric_basis==='personal_units'">Window (days from enroll)<input type="number" min="1" x-model="r.window_days" :disabled="r.metric_basis!=='personal_units'"></label>
-        <label x-show="r.metric_basis==='active_advisors_count'">Fixed window from<input type="date" x-model="r.fixed_window_start" :disabled="r.metric_basis!=='active_advisors_count'"></label>
-        <label x-show="r.metric_basis==='active_advisors_count'">Fixed window to<input type="date" x-model="r.fixed_window_end" :disabled="r.metric_basis!=='active_advisors_count'"></label>
+        <label x-show="r.metric_basis==='personal_units'">Window (days from enroll) <small>(used when there is no fixed end)</small><input type="number" min="1" x-model="r.window_days" :disabled="r.metric_basis!=='personal_units'"></label>
+        <label x-show="r.metric_basis==='active_advisors_count' || r.metric_basis==='personal_units'">Fixed window from <small x-show="r.metric_basis==='personal_units'">(empty = enroll date)</small><input type="date" x-model="r.fixed_window_start" :disabled="r.metric_basis!=='active_advisors_count' &amp;&amp; r.metric_basis!=='personal_units'"></label>
+        <label x-show="r.metric_basis==='active_advisors_count' || r.metric_basis==='personal_units'">Fixed window to <small x-show="r.metric_basis==='personal_units'">(empty = days from enroll; same date for every Advisor)</small><input type="date" x-model="r.fixed_window_end" :disabled="r.metric_basis!=='active_advisors_count' &amp;&amp; r.metric_basis!=='personal_units'"></label>
       </div>
       <p><label><input type="checkbox" :checked="!!r.is_active" @change="r.is_active = $event.target.checked ? 1 : 0"> Active</label></p>
       <p x-show="!ro"><button class="button" :disabled="busy">Save rule</button></p>
