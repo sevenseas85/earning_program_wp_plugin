@@ -296,10 +296,16 @@ defined('ABSPATH') || exit;
         <div class="form-row">
           <label class="field"><?php esc_html_e('Invoice Date', 'vorwerk-earning-portal'); ?>*<input class="input" type="date" x-model="sale.invoice_date" :max="today" required></label>
           <label class="field"><?php esc_html_e('Invoice Number', 'vorwerk-earning-portal'); ?>*<input class="input" type="text" x-model="sale.invoice_no" maxlength="50" required></label>
+          <label class="field"><?php esc_html_e('Program', 'vorwerk-earning-portal'); ?>*
+            <select class="input" x-model="sale.campaign_id" @change="pickSaleProgram()" required>
+              <option value="">— <?php esc_html_e('choose program', 'vorwerk-earning-portal'); ?> —</option>
+              <template x-for="c in salePrograms" :key="c.id"><option :value="c.id" x-text="c.name"></option></template>
+            </select>
+          </label>
           <label class="field"><?php esc_html_e('AD name', 'vorwerk-earning-portal'); ?>*
-            <select class="input" x-model="sale.advisor_id" required>
+            <select class="input" x-model="sale.advisor_id" :disabled="!sale.campaign_id" required>
               <option value="">— <?php esc_html_e('choose Advisor', 'vorwerk-earning-portal'); ?> —</option>
-              <template x-for="a in sellers" :key="a.advisor_id"><option :value="a.advisor_id" x-text="a.advisor.name + ' · ' + a.campaign_name + ' · ' + d(a.enroll_date) + ' → ' + d(a.window_end_date)"></option></template>
+              <template x-for="a in programSellers" :key="a.id"><option :value="a.advisor_id" x-text="a.advisor.name + ' · ' + d(a.enroll_date) + ' → ' + d(a.window_end_date)"></option></template>
             </select>
           </label>
         </div>

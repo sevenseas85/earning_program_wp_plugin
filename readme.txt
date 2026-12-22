@@ -3,7 +3,7 @@ Tags: earning, rewards, sales, enrollment
 Requires at least: 5.8
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 2.10.0
+Stable tag: 2.11.0
 License: GPLv2 or later
 
 Studio Owner / Advisor Earning Programs (TM7): enrollment, serial-number sales, rewards, email-OTP login.
@@ -23,6 +23,15 @@ Requirements: WordPress 5.8+, PHP 7.4+, MySQL 5.6.5+ or MariaDB 10.0+ (InnoDB).
 Later versions appear under Dashboard → Updates like any other plugin, and the auto-update toggle works.
 
 == Changelog ==
+
+= 2.11.0 =
+* An Advisor can now be in several programs at the same time. Admin no longer has to set the old enrollment to inactive first; the same program still cannot be joined twice.
+* Each program is separate: its own enrollment, rules, welcome gift, sales and rewards. Joining a new program no longer cancels or blocks the welcome gift of another program.
+* Recording a sale: choose the program first, then the Advisor. The sale counts only in that program; record it again under another program to count it there too.
+* A serial number is unique within one program (the same device can be recorded once in each program).
+* Moving an Advisor to another Studio moves all of their live enrollments.
+* Campaign & Rules: "Copy this program" creates a new Draft program with all rules (active and inactive) and the program settings. Each rule's dates can be set while copying.
+* Welcome gift rules: the "Enrolled on or after" date can now be seen and changed on the rule card; a warning shows when the gift dates are outside the enrollment period.
 
 = 2.10.0 =
 * TM7 rules (personal units) can use fixed dates: "Fixed window from / to" under Campaign & Rules. With a fixed end date the window is the same for every Advisor, whatever the enroll date; sales still count only from the Advisor's enroll date.

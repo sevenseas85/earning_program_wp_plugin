@@ -109,7 +109,7 @@ final class EnrollmentController extends BaseController
 
     // ------------------------------------------------------------------ create
 
-    /** Existing Advisors of a studio who have no live enrollment and are not yet in this program. */
+    /** Existing active Advisors of a studio who are not yet in this program (they may be in other programs). */
     public function available(\WP_REST_Request $r)
     {
         $campaign = $this->campaign($r);
@@ -123,7 +123,7 @@ final class EnrollmentController extends BaseController
         // Admin may omit the studio to list everyone; a Studio Owner always has its own id here.
         $advisors = $studioId ? Repository::advisors_of($studioId) : Repository::profiles(['role_type' => 'vw_advisor']);
         $rows     = array_filter($advisors, static fn($a) => $a['status'] === 'active'
-            && !Repository::live_enrollment($a['id']) && !Repository::enrollment_for($campaign['id'], $a['id']));
+            && !Repository::enrollment_for($campaign['id'], $a['id']));
         return rest_ensure_response(array_values(array_map([$this, 'public_profile'], $rows)));
     }
 
@@ -232,10 +232,9 @@ final class EnrollmentController extends BaseController
         } elseif ($campaign['status'] !== 'active') {
             $override[] = __('The campaign is not open for enrollment.', 'vorwerk-earning-portal');
         }
+        // Each program is separate: an Advisor may be in several at once, but only once in the same program.
         if ($existing && Repository::enrollment_for($campaign['id'], $existing['id'])) {
             $errors[] = __('This Advisor is already enrolled in the campaign.', 'vorwerk-earning-portal');
-        } elseif ($existing && Repository::live_enrollment($existing['id'])) {
-            $errors[] = __('This Advisor is still active in another program. Vorwerk Admin must set that enrollment to inactive first.', 'vorwerk-earning-portal');
         }
         if ($override && !($admin && $reason !== '')) {
             $errors = array_merge($errors, $override, $admin ? [__('Give a reason to override.', 'vorwerk-earning-portal')] : []);
@@ -272,9 +271,6 @@ final class EnrollmentController extends BaseController
         if ($existing) {
             $advisorId = $existing['id'];
             Repository::lock_profile($advisorId);
-            if (Repository::live_enrollment($advisorId)) {
-                return $fail($this->error('vw_duplicate', __('This Advisor is still active in another program. Vorwerk Admin must set that enrollment to inactive first.', 'vorwerk-earning-portal'), 409));
-            }
             $full      = self::full_name($d['first_name'], $d['last_name']);
             Repository::update('profiles', [
                 'first_name' => $d['first_name'], 'last_name' => $d['last_name'], 'full_name' => $full, 'dob' => $d['dob'],
@@ -305,7 +301,6 @@ final class EnrollmentController extends BaseController
         }
         Audit::log('enrollment.create', 'vw_campaign_enrollments', $enrollmentId, null,
             $d + ['campaign_id' => $campaign['id'], 'advisor_id' => $advisorId, 'studio_id' => $studio['id'], 'files' => count($files)], null, $reason);
-        (new RewardEngine())->settle_welcome($enrollmentId);
         Repository::commit();
 
         if ($newUserId) {
@@ -368,9 +363,7 @@ final class EnrollmentController extends BaseController
                 $data['status'] = 'inactive';
             } elseif ($state === 'active' && $e['status'] === 'inactive') {
                 $advisor = Repository::profile($e['advisor_id']);
-                if (Repository::live_enrollment($e['advisor_id'], $e['id'])) {
-                    $errors[] = 'This Advisor is already active in another program.';
-                } elseif (!$advisor || $advisor['parent_studio_id'] !== $e['studio_id']) {
+                if (!$advisor || $advisor['parent_studio_id'] !== $e['studio_id']) {
                     $errors[] = 'This Advisor has since moved to another studio, so the old enrollment cannot be reactivated.';
                 } else {
                     $data['status'] = 'active';

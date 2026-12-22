@@ -233,10 +233,16 @@ final class Repository
         return self::rows('SELECT * FROM ' . self::t('campaign_enrollments') . " WHERE {$where} ORDER BY enroll_date DESC, id DESC", $args);
     }
 
-    /** The one enrollment, in any program, that has not been set inactive. */
+    /** The newest enrollment, in any program, that has not been set inactive. */
     public static function live_enrollment(int $advisorId, int $exceptId = 0): ?array
     {
         return self::row('SELECT * FROM ' . self::t('campaign_enrollments') . " WHERE advisor_id = %d AND status <> 'inactive' AND id <> %d ORDER BY id DESC LIMIT 1", [$advisorId, $exceptId]);
+    }
+
+    /** Every enrollment of an Advisor that is not inactive, newest first (an Advisor may be in several programs). */
+    public static function live_enrollments_of(int $advisorId): array
+    {
+        return self::rows('SELECT * FROM ' . self::t('campaign_enrollments') . " WHERE advisor_id = %d AND status <> 'inactive' ORDER BY id DESC", [$advisorId]);
     }
 
     /** Live enrollments across all open programs. */
@@ -256,19 +262,6 @@ final class Repository
     public static function enrollments_of(int $advisorId): array
     {
         return self::rows('SELECT * FROM ' . self::t('campaign_enrollments') . ' WHERE advisor_id = %d ORDER BY id', [$advisorId]);
-    }
-
-    /** Has this Advisor ever been handed a welcome gift, in any program? */
-    public static function welcome_delivered(int $advisorId): bool
-    {
-        return (bool) self::row(
-            'SELECT id FROM ' . self::t('campaign_enrollments') . " WHERE advisor_id = %d AND welcome_package_status = 'sent' LIMIT 1",
-            [$advisorId]
-        ) || (bool) self::row(
-            'SELECT a.id FROM ' . self::t('reward_awards') . ' a JOIN ' . self::t('matrix_rules') . " r ON r.id = a.rule_id
-             WHERE a.recipient_profile_id = %d AND r.metric_basis = 'enrollment' AND a.delivered_at IS NOT NULL LIMIT 1",
-            [$advisorId]
-        );
     }
 
     /** Locks the profile row until commit, so one Advisor cannot be enrolled twice at the same moment. */
@@ -320,9 +313,10 @@ final class Repository
         return self::rows('SELECT * FROM ' . self::t('sales_ledger') . " WHERE {$where} ORDER BY invoice_date DESC, id DESC LIMIT 5000", $args);
     }
 
-    public static function serial_exists(string $serial, int $exceptSale = 0): bool
+    /** A serial is unique within one program; the same device may be recorded once in each program. */
+    public static function serial_exists(int $campaignId, string $serial, int $exceptSale = 0): bool
     {
-        return (bool) self::row('SELECT id FROM ' . self::t('sales_ledger') . ' WHERE serial_no = %s AND id <> %d', [$serial, $exceptSale]);
+        return (bool) self::row('SELECT id FROM ' . self::t('sales_ledger') . ' WHERE campaign_id = %d AND serial_no = %s AND id <> %d', [$campaignId, $serial, $exceptSale]);
     }
 
     // ------------------------------------------------------------------ awards

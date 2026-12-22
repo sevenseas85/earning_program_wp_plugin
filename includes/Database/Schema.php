@@ -157,7 +157,8 @@ final class Schema
   created_at {$ts},
   updated_at {$up},
   PRIMARY KEY  (id),
-  UNIQUE KEY idx_serial_no (serial_no),
+  UNIQUE KEY idx_campaign_serial (campaign_id,serial_no),
+  KEY idx_serial_no_any (serial_no),
   KEY idx_campaign_advisor_date (campaign_id,advisor_id,invoice_date),
   KEY idx_campaign_studio (campaign_id,studio_id),
   KEY idx_invoice_no (invoice_no)",
@@ -220,9 +221,29 @@ final class Schema
         foreach ($tables as $name => $body) {
             dbDelta('CREATE TABLE ' . self::table($name) . " (\n{$body}\n) {$opts};");
         }
+        self::migrate_serial_per_program();
     }
 
-    /** True when the columns added in 2.4.0, 2.6.0 and 2.7.0 exist, so a failed upgrade is retried rather than recorded. */
+    /** True when a table has an index of that name. */
+    private static function has_index(string $table, string $index): bool
+    {
+        global $wpdb;
+        return (bool) $wpdb->get_row($wpdb->prepare('SHOW INDEX FROM ' . self::table($table) . ' WHERE Key_name = %s', $index));
+    }
+
+    /**
+     * 2.11.0: a serial is unique within one program, so the same device can be recorded once in each program.
+     * dbDelta never drops an index, so the old site-wide unique key is dropped here (once the new one exists).
+     */
+    public static function migrate_serial_per_program(): void
+    {
+        global $wpdb;
+        if (self::has_index('sales_ledger', 'idx_serial_no') && self::has_index('sales_ledger', 'idx_campaign_serial')) {
+            $wpdb->query('ALTER TABLE ' . self::table('sales_ledger') . ' DROP INDEX idx_serial_no');
+        }
+    }
+
+    /** True when the columns added in 2.4.0, 2.6.0 and 2.7.0 and the 2.11.0 serial index exist, so a failed upgrade is retried rather than recorded. */
     public static function ready(): bool
     {
         global $wpdb;
@@ -239,7 +260,9 @@ final class Schema
             && strpos((string) $has('profiles', 'role_type'), "'vw_sale_admin'") !== false
             && $has('notifications', 'email_status') !== null
             && $has('notification_reads', 'read_at') !== null
-            && $has('sale_attachments', 'sha256') !== null;
+            && $has('sale_attachments', 'sha256') !== null
+            && self::has_index('sales_ledger', 'idx_campaign_serial')
+            && !self::has_index('sales_ledger', 'idx_serial_no');
     }
 
     /** 2.9.0: Studio Owners stop enrolling after 16/01/2027 in the January program. Only if Admin has not changed it. */

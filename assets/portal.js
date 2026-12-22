@@ -1,7 +1,7 @@
 /* Vorwerk Earning Portal – Alpine component. Registered before Alpine starts. */
 document.addEventListener('alpine:init', () => {
   const blankEnroll = () => ({ campaign_id: '', advisor_id: '', first_name: '', last_name: '', dob: '', email: '', phone: '', contract_signed_date: '', enroll_date: '' });
-  const blankSale = () => ({ advisor_id: '', invoice_date: '', invoice_no: '', serials: [''] });
+  const blankSale = () => ({ campaign_id: '', advisor_id: '', invoice_date: '', invoice_no: '', serials: [''] });
 
   Alpine.data('vwPortal', () => ({
     cfg: window.VW_PORTAL,
@@ -114,6 +114,23 @@ document.addEventListener('alpine:init', () => {
     },
     /** Own Advisors who are active and have a live enrollment. */
     get sellers() { return this.live.filter(e => e.advisor && e.advisor.status === 'active'); },
+    /** Programs that have at least one Advisor who can take a sale; each program keeps its own sales. */
+    get salePrograms() {
+      const seen = new Map();
+      this.sellers.forEach(e => { if (!seen.has(String(e.campaign_id))) seen.set(String(e.campaign_id), { id: String(e.campaign_id), name: e.campaign_name }); });
+      return [...seen.values()];
+    },
+    /** Advisors enrolled in the program chosen in the sale form. */
+    get programSellers() { return this.sellers.filter(e => String(e.campaign_id) === String(this.sale.campaign_id)); },
+    /** A new program: keep the Advisor only if they are in it too. */
+    pickSaleProgram() {
+      if (!this.programSellers.some(e => String(e.advisor_id) === String(this.sale.advisor_id))) this.sale.advisor_id = '';
+    },
+    /** With a single program, choose it so the form needs one step less. */
+    autoSaleProgram() {
+      const p = this.salePrograms;
+      if (p.length === 1 && !this.sale.campaign_id) this.sale.campaign_id = p[0].id;
+    },
     get fileNames() { return this.files.map(f => f.name).join(', '); },
 
     // ----------------------------------------------------------- lifecycle
@@ -245,7 +262,7 @@ document.addEventListener('alpine:init', () => {
       this.review = null;
       this.saleReview = null;
       if (t === 'dashboard') await this.loadDashboard();
-      if (t === 'sale') await this.run(async () => { this.live = await this.api('GET', 'enrollments' + this.query({ live: 1 })); });
+      if (t === 'sale') await this.run(async () => { this.live = await this.api('GET', 'enrollments' + this.query({ live: 1 })); this.autoSaleProgram(); });
       if (t === 'records') {
         await this.run(async () => {
           this.enrollments = await this.api('GET', 'enrollments' + this.query());
@@ -404,7 +421,7 @@ document.addEventListener('alpine:init', () => {
     pickSaleFiles(e) { this.saleFiles = this.checkFiles(e); },
     saleData(dryRun) {
       const data = new FormData();
-      ['advisor_id', 'invoice_date', 'invoice_no'].forEach(k => data.append(k, this.sale[k]));
+      ['campaign_id', 'advisor_id', 'invoice_date', 'invoice_no'].forEach(k => data.append(k, this.sale[k]));
       this.sale.serials.forEach(s => data.append('serials[]', s));
       this.saleFiles.forEach(f => data.append('attachments[]', f));
       data.append('reason', this.reason);
@@ -421,6 +438,7 @@ document.addEventListener('alpine:init', () => {
       return this.run(async () => {
         const d = await this.api('POST', 'sales', this.saleData(false));
         this.sale = blankSale();
+        this.autoSaleProgram();
         this.saleFiles = [];
         this.$refs.saleForm.reset();
         this.reason = '';

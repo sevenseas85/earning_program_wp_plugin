@@ -180,7 +180,7 @@ final class RewardEngine
     /**
      * Studio Owner rules (voucher).
      * "Expired" and "inactive" enrollments still count: only sales inside the Advisor's own window are counted,
-     * and an earned voucher must not be cancelled because the window ran out or the Advisor changed program.
+     * and an earned voucher must not be cancelled because the window ran out or the enrollment was set inactive.
      *
      * @param array[] $recruits each: advisor_id, name, active (bool), enrollment (?array), sales (array[])
      */
@@ -251,37 +251,6 @@ final class RewardEngine
             ];
         }
         return self::evaluate_studio($recruits, Repository::rules($campaignId), Util::today());
-    }
-
-    /**
-     * Joining a program that has a welcome gift: someone who was already given one gets no second gift;
-     * a gift still pending in an earlier program is cancelled and replaced by this one.
-     */
-    public function settle_welcome(int $enrollmentId): void
-    {
-        $new   = Repository::enrollment($enrollmentId);
-        $rules = array_filter(Repository::rules($new['campaign_id']), static fn($r) => $r['metric_basis'] === 'enrollment'
-            && self::enroll_date_eligible($r, $new['enroll_date']));
-        if (!$rules) {
-            return;
-        }
-        if (Repository::welcome_delivered($new['advisor_id'])) {
-            Repository::update('campaign_enrollments', ['welcome_excluded' => 1], ['id' => $new['id']]);
-            return;
-        }
-        foreach (Repository::enrollments_of($new['advisor_id']) as $old) {
-            if ($old['id'] === $new['id'] || $old['welcome_excluded']) {
-                continue;
-            }
-            Repository::update('campaign_enrollments', ['welcome_excluded' => 1], ['id' => $old['id']]);
-            foreach (Repository::awards($old['campaign_id'], null, $old['advisor_id'], 'earned') as $a) {
-                if ($a['metric_basis'] === 'enrollment') {
-                    // updated_by marks a deliberate cancellation, which the engine never restores.
-                    Repository::update('reward_awards', ['status' => 'cancelled', 'updated_by' => get_current_user_id()], ['id' => $a['id']]);
-                    Audit::log('award.cancel', 'vw_reward_awards', $a['id'], ['status' => 'earned'], ['status' => 'cancelled'], null, 'Replaced by the welcome gift of a new program.');
-                }
-            }
-        }
     }
 
     /** completed = qualified for the device; expired = window over without qualifying. */

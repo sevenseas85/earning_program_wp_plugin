@@ -53,9 +53,9 @@
   document.addEventListener('alpine:init', () => {
     // ---------------------------------------------------- campaign & rules
     Alpine.data('vwCampaign', component(() => ({
-      form: null, rules: [], welcomeCount: 0,
+      form: null, rules: [], welcomeCount: 0, copy: null,
       async init() { await this.run(() => this.reload()); },
-      async reload() { this.form = null; this.rules = []; this.apply(await api('GET', this.scoped('admin/campaign'))); },
+      async reload() { this.form = null; this.rules = []; this.copy = null; this.apply(await api('GET', this.scoped('admin/campaign'))); },
       apply(d) {
         this.form = { ...d.campaign, lock_date: (d.campaign.lock_date || '').slice(0, 10), enroll_open_date: d.campaign.enroll_open_date || '', enroll_close_date: d.campaign.enroll_close_date || '' };
         this.rules = d.rules;
@@ -65,6 +65,39 @@
       },
       save() { return this.run(async () => this.apply(await api('PATCH', 'admin/campaign', { ...this.form, campaign_id: this.form.id })), 'Campaign saved.'); },
       saveRule(r) { return this.run(async () => this.apply(await api('PATCH', 'admin/rules/' + r.id, r)), 'Rule saved and rewards re-checked.'); },
+      /** A welcome rule whose dates miss the program's enrollment period can never give the gift. */
+      welcomeOutside(r, program) {
+        if (!r || !program || r.metric_basis !== 'enrollment') return false;
+        const from = r.fixed_window_start || '', to = r.fixed_window_end || '';
+        const open = program.enroll_open_date || '', close = program.enroll_close_date || '';
+        return (!!from && !!close && from > close) || (!!to && !!open && to < open) || (!!from && !!to && to < from);
+      },
+      /** Copy program: start from the shown program's saved values; every rule's dates can be changed before creating. */
+      startCopy() {
+        const f = this.form;
+        this.msg = ''; this.err = '';
+        this.copy = {
+          source_id: f.id, source_name: f.name, campaign_code: '', name: 'Copy of ' + f.name,
+          start_date: f.start_date, end_date: f.end_date, lock_date: f.lock_date,
+          enroll_open_date: f.enroll_open_date, enroll_close_date: f.enroll_close_date, reason: '',
+          rules: this.rules.map((r) => ({
+            source_rule_id: r.id, label: r.rule_label, active: !!r.is_active, metric: r.metric_basis,
+            fixed_window_start: r.fixed_window_start || '', fixed_window_end: r.fixed_window_end || '',
+          })),
+        };
+        this.$nextTick(() => { const el = document.getElementById('vw-copy'); if (el) el.scrollIntoView({ behavior: 'smooth' }); });
+      },
+      createCopy() {
+        return this.run(async () => {
+          const d = await api('POST', 'admin/campaigns/copy', this.copy);
+          this.programs = d.programs;
+          this.campaignId = String(d.campaign.id);
+          try { localStorage.setItem('vw_program', this.campaignId); } catch (e) { /* storage blocked */ }
+          this.copy = null;
+          this.apply(d);
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        }, 'Program created as Draft. Check each rule, then activate it.');
+      },
     })));
 
     // --------------------------------------------------------- enrollments

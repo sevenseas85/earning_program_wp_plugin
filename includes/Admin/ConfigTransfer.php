@@ -60,7 +60,17 @@ final class ConfigTransfer
         'is_active'                 => 'bool',
     ];
 
-    /** Settings (wp_options) carried in the file. */
+    /** Copied program columns (Copy program in Campaign & Rules uses the same lists as export). */
+    public static function campaign_fields(): array
+    {
+        return self::CAMPAIGN;
+    }
+
+    public static function rule_fields(): array
+    {
+        return self::RULE;
+    }
+
     /** Settings (wp_options) carried in the file. "notify" = email templates and recipient lists. */
     private const SETTINGS = ['serial_pattern' => 'vw_ep_serial_pattern', 'notify' => Notifier::OPTION];
 

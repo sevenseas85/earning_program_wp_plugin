@@ -137,9 +137,23 @@ final class SalesController extends BaseController
         $override = [];
 
         $advisor = Repository::profile((int) $r->get_param('advisor_id'));
-        // The program is the Advisor's live enrollment. Only Admin may name another one (to correct history).
-        $asked      = $admin ? (int) $r->get_param('campaign_id') : 0;
-        $enrollment = !$advisor ? null : ($asked ? Repository::enrollment_for($asked, $advisor['id']) : Repository::live_enrollment($advisor['id']));
+        // The sale goes to the program chosen in the form; each program keeps its own records.
+        // Studio Owners may pick only a live enrollment; Admin may name any (to correct history).
+        // Without a program, an Advisor in exactly one live program gets that one (older clients).
+        $asked      = (int) $r->get_param('campaign_id');
+        $enrollment = null;
+        if ($advisor && $asked) {
+            $enrollment = Repository::enrollment_for($asked, $advisor['id']);
+            if ($enrollment && !$admin && $enrollment['status'] === 'inactive') {
+                $enrollment = null;
+            }
+        } elseif ($advisor) {
+            $live       = Repository::live_enrollments_of($advisor['id']);
+            $enrollment = count($live) === 1 ? $live[0] : null;
+            if (count($live) > 1) {
+                return $this->invalid([__('Choose a program for this sale.', 'vorwerk-earning-portal')]);
+            }
+        }
         $campaign   = $enrollment ? Repository::campaign($enrollment['campaign_id']) : null;
         if (!$campaign || $campaign['status'] === 'draft') {
             return $this->invalid([__('Choose an enrolled Advisor.', 'vorwerk-earning-portal')]);
@@ -174,8 +188,8 @@ final class SalesController extends BaseController
         foreach (array_unique($serials) as $serial) {
             if (!self::serial_ok($serial)) {
                 $errors[] = sprintf(__('Serial number %s has an invalid format.', 'vorwerk-earning-portal'), $serial);
-            } elseif (Repository::serial_exists($serial)) {
-                $errors[] = sprintf(__('Serial number %s has already been recorded.', 'vorwerk-earning-portal'), $serial);
+            } elseif (Repository::serial_exists($campaign['id'], $serial)) {
+                $errors[] = sprintf(__('Serial number %s has already been recorded in this program.', 'vorwerk-earning-portal'), $serial);
                 $taken    = true;
             }
         }
@@ -292,8 +306,8 @@ final class SalesController extends BaseController
             $data['serial_no'] = self::serial($r->get_param('serial_no'));
             if (!self::serial_ok($data['serial_no'])) {
                 $errors[] = 'Serial number has an invalid format.';
-            } elseif (Repository::serial_exists($data['serial_no'], $s['id'])) {
-                $errors[] = 'This serial number has already been recorded.';
+            } elseif (Repository::serial_exists($s['campaign_id'], $data['serial_no'], $s['id'])) {
+                $errors[] = 'This serial number has already been recorded in this program.';
             }
         }
         if ($r->has_param('notes')) {

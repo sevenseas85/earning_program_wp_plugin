@@ -1,6 +1,7 @@
 <?php
 namespace Vorwerk\Portal\Api;
 
+use Vorwerk\Portal\Admin\ConfigTransfer;
 use Vorwerk\Portal\Data\Audit;
 use Vorwerk\Portal\Data\Repository;
 use Vorwerk\Portal\Engine\RewardEngine;
@@ -19,6 +20,7 @@ final class AdminController extends BaseController
         $view = [$this, 'can_view_all'];
         $this->route('/admin/campaign', 'GET', [$this, 'show_campaign'], $view);
         $this->route('/admin/campaign', 'PATCH', [$this, 'save_campaign'], $m);
+        $this->route('/admin/campaigns/copy', 'POST', [$this, 'copy_campaign'], $m);
         $this->route('/admin/rules/(?P<id>\d+)', 'PATCH', [$this, 'save_rule'], $m);
         $this->route('/admin/users', 'GET', [$this, 'users'], $view);
         $this->route('/admin/users', 'POST', [$this, 'create_user'], $m);
@@ -51,39 +53,14 @@ final class AdminController extends BaseController
         if (is_wp_error($c)) {
             return $c;
         }
-        $name   = trim(sanitize_text_field((string) $r->get_param('name')));
-        $start  = Util::date($r->get_param('start_date'));
-        $end    = Util::date($r->get_param('end_date'));
-        $lock   = Util::date(substr((string) $r->get_param('lock_date'), 0, 10));
         $status = (string) $r->get_param('status');
         $back   = $r->get_param('enroll_backdate_days');
         $back   = ($back === null || $back === '') ? null : $back;
         $cap    = (int) (bool) $r->get_param('window_cap_at_end');
         $strict = (int) (bool) $r->get_param('enroll_period_strict');
-        $rawOpen  = trim((string) $r->get_param('enroll_open_date'));
-        $rawClose = trim((string) $r->get_param('enroll_close_date'));
-        $open   = $rawOpen === '' ? null : Util::date(substr($rawOpen, 0, 10));
-        $close  = $rawClose === '' ? null : Util::date(substr($rawClose, 0, 10));
-        $errors = [];
-        if ($rawOpen !== '' && !$open) {
-            $errors[] = 'Enrollment opens: enter a valid date or leave it empty.';
-        }
-        if ($rawClose !== '' && !$close) {
-            $errors[] = 'Enrollment expires: enter a valid date or leave it empty.';
-        }
-        if ($open && $close && $close < $open) {
-            $errors[] = 'The enrollment expiry date must not be before the enrollment opening date.';
-        }
-        if ($strict && (!$open || !$close)) {
-            $errors[] = 'Set both enrollment dates, or untick "Enforce enrollment period".';
-        }
+        [$dates, $errors] = $this->program_dates($r, (bool) $strict);
         if ($back !== null && (!is_numeric($back) || (int) $back != $back || (int) $back < 0 || (int) $back > 365)) {
             $errors[] = 'Enroll date limit must be a whole number of days between 0 and 365, or empty.';
-        }
-        if ($name === '' || !$start || !$end || !$lock) {
-            $errors[] = 'Name and all dates are required.';
-        } elseif ($end < $start) {
-            $errors[] = 'The end date must not be before the start date.';
         }
         if (!in_array($status, ['draft', 'active', 'locked', 'archived'], true)) {
             $errors[] = 'Invalid status.';
@@ -100,15 +77,122 @@ final class AdminController extends BaseController
         if ($errors) {
             return $this->invalid($errors);
         }
-        $data = [
-            'campaign_name' => $name, 'start_date' => "{$start} 00:00:00", 'end_date' => "{$end} 23:59:59",
-            'lock_date' => "{$lock} 00:00:00", 'status' => $status,
-            'window_cap_at_end' => $cap, 'enroll_backdate_days' => $back === null ? null : (int) $back,
-            'enroll_open_date' => $open, 'enroll_close_date' => $close, 'enroll_period_strict' => $strict,
+        $data = $dates + [
+            'status' => $status, 'window_cap_at_end' => $cap, 'enroll_backdate_days' => $back === null ? null : (int) $back,
+            'enroll_period_strict' => $strict,
         ];
         Repository::update('campaigns', $data + ['updated_at' => Util::now()], ['id' => $c['id']]);
         Audit::log('campaign.update', 'vw_campaigns', $c['id'], array_intersect_key($c, $data), $data, null, $this->reason($r));
         return $this->campaign_payload(Repository::campaign($c['id']));
+    }
+
+    /**
+     * Name and dates of a program from the request, shared by Save campaign and Copy program.
+     * Returns [campaign columns, errors].
+     */
+    private function program_dates(\WP_REST_Request $r, bool $strict): array
+    {
+        $name     = trim(sanitize_text_field((string) $r->get_param('name')));
+        $start    = Util::date($r->get_param('start_date'));
+        $end      = Util::date($r->get_param('end_date'));
+        $lock     = Util::date(substr((string) $r->get_param('lock_date'), 0, 10));
+        $rawOpen  = trim((string) $r->get_param('enroll_open_date'));
+        $rawClose = trim((string) $r->get_param('enroll_close_date'));
+        $open     = $rawOpen === '' ? null : Util::date(substr($rawOpen, 0, 10));
+        $close    = $rawClose === '' ? null : Util::date(substr($rawClose, 0, 10));
+        $errors   = [];
+        if ($rawOpen !== '' && !$open) {
+            $errors[] = 'Enrollment opens: enter a valid date or leave it empty.';
+        }
+        if ($rawClose !== '' && !$close) {
+            $errors[] = 'Enrollment expires: enter a valid date or leave it empty.';
+        }
+        if ($open && $close && $close < $open) {
+            $errors[] = 'The enrollment expiry date must not be before the enrollment opening date.';
+        }
+        if ($strict && (!$open || !$close)) {
+            $errors[] = 'Set both enrollment dates, or untick "Enforce enrollment period".';
+        }
+        if ($name === '' || mb_strlen($name) > 255 || !$start || !$end || !$lock) {
+            $errors[] = 'Name and all dates are required.';
+        } elseif ($end < $start) {
+            $errors[] = 'The end date must not be before the start date.';
+        }
+        return [[
+            'campaign_name' => $name, 'start_date' => "{$start} 00:00:00", 'end_date' => "{$end} 23:59:59",
+            'lock_date' => "{$lock} 00:00:00", 'enroll_open_date' => $open, 'enroll_close_date' => $close,
+        ], $errors];
+    }
+
+    /**
+     * Copy program: a new Draft program with the source's settings and all of its rules (active and inactive).
+     * Each rule takes the dates sent for it, so Admin sets them while copying; nothing else of the source changes.
+     */
+    public function copy_campaign(\WP_REST_Request $r)
+    {
+        $source = Repository::campaign((int) $r->get_param('source_id'));
+        if (!$source) {
+            return $this->error('vw_not_found', 'Program to copy not found.', 404);
+        }
+        $code   = strtoupper(trim(sanitize_text_field((string) $r->get_param('campaign_code'))));
+        [$dates, $errors] = $this->program_dates($r, (bool) $source['enroll_period_strict']);
+        if (!preg_match('/^[A-Z0-9][A-Z0-9-]{1,49}$/', $code)) {
+            $errors[] = 'Code is required: 2 to 50 capital letters, digits or "-".';
+        } elseif (Repository::campaign_by_code($code)) {
+            $errors[] = 'Another program already uses this code.';
+        }
+        $sent = [];
+        foreach ((array) $r->get_param('rules') as $row) {
+            if (is_array($row) && isset($row['source_rule_id'])) {
+                $sent[(int) $row['source_rule_id']] = $row;
+            }
+        }
+        $rules = [];
+        foreach (Repository::rules($source['id'], false) as $rule) {
+            $row  = array_intersect_key($rule, ConfigTransfer::rule_fields());
+            $given = $sent[(int) $rule['id']] ?? null;
+            if ($given !== null) {
+                foreach (['fixed_window_start', 'fixed_window_end'] as $key) {
+                    $raw = trim((string) ($given[$key] ?? ''));
+                    $row[$key] = $raw === '' ? null : Util::date($raw);
+                    if ($raw !== '' && !$row[$key]) {
+                        $errors[] = 'Rule "' . $rule['rule_label'] . '": enter valid dates or leave them empty.';
+                    }
+                }
+            }
+            if ($row['fixed_window_start'] && $row['fixed_window_end'] && $row['fixed_window_end'] < $row['fixed_window_start']) {
+                $errors[] = 'Rule "' . $rule['rule_label'] . '": the fixed window ends before it starts.';
+            }
+            $rules[] = $row;
+        }
+        if ($errors) {
+            return $this->invalid(array_values(array_unique($errors)));
+        }
+
+        $now = Util::now();
+        Repository::begin();
+        $id = Repository::insert('campaigns', array_merge(
+            array_intersect_key($source, ConfigTransfer::campaign_fields()),
+            $dates,
+            ['campaign_code' => $code, 'status' => 'draft', 'created_by' => get_current_user_id(), 'created_at' => $now, 'updated_at' => $now]
+        ));
+        if (!$id) {
+            Repository::rollback();
+            return $this->error('vw_db', 'Could not create the program.', 409);
+        }
+        foreach ($rules as $row) {
+            if (!Repository::insert('matrix_rules', $row + ['campaign_id' => $id, 'created_at' => $now, 'updated_at' => $now])) {
+                Repository::rollback();
+                return $this->error('vw_db', 'Could not copy the rule "' . $row['rule_label'] . '".', 409);
+            }
+        }
+        Audit::log('campaign.copy', 'vw_campaigns', $id, null,
+            ['source' => $source['campaign_code'], 'campaign_code' => $code, 'rules' => count($rules)], null, $this->reason($r));
+        Repository::commit();
+
+        $payload = $this->campaign_payload(Repository::campaign($id))->get_data();
+        $payload['programs'] = array_map(static fn($c) => ['id' => $c['id'], 'code' => $c['campaign_code'], 'name' => $c['campaign_name'], 'status' => $c['status']], Repository::campaigns());
+        return rest_ensure_response($payload);
     }
 
     /** Editable parts of a rule (spec §3.3 / §4.1). Structure (role, metric, category) is fixed. */
@@ -280,9 +364,8 @@ final class AdminController extends BaseController
         if ($role === 'vw_advisor') {
             $engine = new RewardEngine();
             $moved  = $parent !== $p['parent_studio_id'];
-            $live   = Repository::live_enrollment($p['id']);
-            if ($moved && $live) {
-                // Only the live enrollment follows the Advisor; earlier programs stay with the old studio.
+            // Every live enrollment follows the Advisor; inactive programs stay with the old studio.
+            foreach ($moved ? Repository::live_enrollments_of($p['id']) : [] as $live) {
                 $where = ['campaign_id' => $live['campaign_id'], 'advisor_id' => $p['id']];
                 Repository::update('campaign_enrollments', ['studio_id' => $parent], ['id' => $live['id']]);
                 Repository::update('sales_ledger', ['studio_id' => $parent], $where);
