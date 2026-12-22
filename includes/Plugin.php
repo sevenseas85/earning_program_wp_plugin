@@ -84,6 +84,10 @@ final class Plugin
                 (new RewardEngine())->sync_all($jan);
             }
         }
+        if ($from && version_compare($from, '2.11.1', '<') && ($special = Schema::special_jan_campaign_id())) {
+            Schema::fix_special_jan_windows($special);
+            (new RewardEngine())->sync_all($special);
+        }
         Roles::install();
         update_option('vw_ep_db_version', VW_EP_VERSION);
     }

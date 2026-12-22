@@ -7,6 +7,9 @@ final class Schema
     public const DEC_CODE = 'DEC2026-TM7';
     public const FEB_CODE = 'FEB2027-TM7';
     public const JAN_CODE = 'JAN2027-TM7';
+    /** Made in wp-admin with "Copy this program" (2.11.0); its code may differ per site, so the name is a fallback. */
+    public const SPECIAL_JAN_CODE = '012027ONLY';
+    public const SPECIAL_JAN_NAME = 'QUÀ TẶNG ĐẶC BIỆT THÁNG 1 2027';
 
     public static function table(string $name): string
     {
@@ -300,6 +303,40 @@ final class Schema
     {
         global $wpdb;
         return (int) $wpdb->get_var($wpdb->prepare('SELECT id FROM ' . self::table('campaigns') . ' WHERE campaign_code = %s', self::JAN_CODE));
+    }
+
+    /** "QUÀ TẶNG ĐẶC BIỆT THÁNG 1 2027": by code, else by name; 0 when the site has no such program. */
+    public static function special_jan_campaign_id(): int
+    {
+        global $wpdb;
+        $t = self::table('campaigns');
+        return (int) ($wpdb->get_var($wpdb->prepare("SELECT id FROM {$t} WHERE campaign_code = %s", self::SPECIAL_JAN_CODE))
+            ?: $wpdb->get_var($wpdb->prepare("SELECT id FROM {$t} WHERE campaign_name = %s ORDER BY id LIMIT 1", self::SPECIAL_JAN_NAME)));
+    }
+
+    /**
+     * 2.11.1, this program only: enrollments made before its settings were final kept an old window end.
+     * Recalculate it with the current settings (never past the program end). Returns the number changed.
+     */
+    public static function fix_special_jan_windows(int $campaignId): int
+    {
+        $campaign = \Vorwerk\Portal\Data\Repository::campaign($campaignId);
+        if (!$campaign) {
+            return 0;
+        }
+        $rules   = \Vorwerk\Portal\Data\Repository::rules($campaignId);
+        $changed = 0;
+        foreach (\Vorwerk\Portal\Data\Repository::enrollments($campaignId) as $e) {
+            $end = \Vorwerk\Portal\Engine\RewardEngine::window_end($campaign, $rules, $e['enroll_date']);
+            if ($end === $e['window_end_date']) {
+                continue;
+            }
+            \Vorwerk\Portal\Data\Repository::update('campaign_enrollments', ['window_end_date' => $end, 'updated_at' => current_time('mysql')], ['id' => $e['id']]);
+            \Vorwerk\Portal\Data\Audit::log('enrollment.window', 'vw_campaign_enrollments', (int) $e['id'],
+                ['window_end_date' => $e['window_end_date']], ['window_end_date' => $end], null, '2.11.1: window end follows the program end');
+            $changed++;
+        }
+        return $changed;
     }
 
     /** Welcome Packages marked "sent" before delivery was tracked on the award (idempotent). */

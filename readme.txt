@@ -3,7 +3,7 @@ Tags: earning, rewards, sales, enrollment
 Requires at least: 5.8
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 2.11.0
+Stable tag: 2.11.1
 License: GPLv2 or later
 
 Studio Owner / Advisor Earning Programs (TM7): enrollment, serial-number sales, rewards, email-OTP login.
@@ -23,6 +23,9 @@ Requirements: WordPress 5.8+, PHP 7.4+, MySQL 5.6.5+ or MariaDB 10.0+ (InnoDB).
 Later versions appear under Dashboard → Updates like any other plugin, and the auto-update toggle works.
 
 == Changelog ==
+
+= 2.11.1 =
+* QUÀ TẶNG ĐẶC BIỆT THÁNG 1 2027: the window end of existing enrollments is recalculated so it never passes the program end (31/01/2027). No other program changes.
 
 = 2.11.0 =
 * An Advisor can now be in several programs at the same time. Admin no longer has to set the old enrollment to inactive first; the same program still cannot be joined twice.
