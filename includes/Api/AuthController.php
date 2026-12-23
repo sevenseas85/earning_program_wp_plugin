@@ -78,15 +78,7 @@ final class AuthController extends BaseController
         delete_transient($key);
         wp_set_password($new, $user->ID);
 
-        // wp_set_password() ends every session; keep this one signed in and make the new cookie count for this request.
-        $capture = static function ($cookie): void {
-            $_COOKIE[LOGGED_IN_COOKIE] = $cookie;
-        };
-        add_action('set_logged_in_cookie', $capture);
-        wp_set_current_user($user->ID);
-        wp_set_auth_cookie($user->ID, false);
-        remove_action('set_logged_in_cookie', $capture);
-        wp_set_current_user($user->ID);
+        EmailOtpAuth::start_session($user); // wp_set_password() ended every session; keep this one signed in
 
         Audit::log('user.password', 'wp_users', $user->ID, null, null, $user->ID);
 

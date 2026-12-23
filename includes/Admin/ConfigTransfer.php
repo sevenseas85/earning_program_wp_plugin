@@ -5,6 +5,7 @@ use Vorwerk\Portal\Data\Audit;
 use Vorwerk\Portal\Data\Repository;
 use Vorwerk\Portal\Engine\RewardEngine;
 use Vorwerk\Portal\Notify\Notifier;
+use Vorwerk\Portal\Portal\ProgramPage;
 use Vorwerk\Portal\Support\Util;
 
 /**
@@ -454,6 +455,7 @@ final class ConfigTransfer
             return ['error' => true, 'lines' => ['Nothing was imported. ' . $e->getMessage()]];
         }
 
+        ProgramPage::ensure_all();
         $source = $data['source_site'] !== '' ? 'Imported from ' . $data['source_site'] : 'Imported';
         foreach ($logs as [$id, $info]) {
             Audit::log('config_import', 'vw_campaigns', $id, null, $info, null, $source);

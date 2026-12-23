@@ -49,25 +49,41 @@ final class EnrollmentController extends BaseController
 
     private function present(array $e, bool $files): array
     {
-        $p      = Repository::profile($e['advisor_id']);
-        $studio = Repository::profile($e['studio_id']);
-        $units  = count(RewardEngine::counted_sales($e, Repository::sales($e['campaign_id'], null, $e['advisor_id'])));
-        $c      = Repository::campaign($e['campaign_id']);
-        $out    = [
-            'campaign_id' => $e['campaign_id'], 'campaign_name' => $c['campaign_name'] ?? '',
-            'id' => $e['id'], 'advisor_id' => $e['advisor_id'], 'studio_id' => $e['studio_id'],
-            'studio_name' => $studio['full_name'] ?? '',
-            'advisor' => $p ? $this->public_profile($p) : null,
-            'enroll_date' => $e['enroll_date'], 'contract_signed_date' => $e['contract_signed_date'], 'window_end_date' => $e['window_end_date'],
-            'orientation_completed' => $e['orientation_completed'], 'welcome_package_status' => RewardEngine::welcome_status($e, Repository::rules($e['campaign_id'], false)),
-            'status' => $e['status'], 'units' => $units,
-        ];
-        if ($files) {
-            $out['attachments'] = array_map(static fn($a) => [
-                'id' => $a['id'], 'name' => $a['original_name'], 'size' => $a['file_size'], 'mime' => $a['mime_type'],
-            ], Repository::attachments($e['id']));
+        return $this->present_all([$e], $files)[0];
+    }
+
+    /** Everything the rows need is loaded once per list, not once per row. */
+    private function present_all(array $rows, bool $files): array
+    {
+        $people   = Repository::profiles_by_id(array_merge(array_column($rows, 'advisor_id'), array_column($rows, 'studio_id')));
+        $attached = $files ? Repository::enrollment_attachments(array_column($rows, 'id')) : [];
+        $programs = [];
+        foreach (array_unique(array_column($rows, 'campaign_id')) as $id) {
+            $programs[$id] = [
+                'name'  => Repository::campaign($id)['campaign_name'] ?? '',
+                'rules' => Repository::rules($id, false),
+                'sales' => count($rows) === 1 ? [$rows[0]['advisor_id'] => Repository::sales($id, null, $rows[0]['advisor_id'])] : Repository::sales_by_advisor($id),
+            ];
         }
-        return $out;
+        return array_map(function (array $e) use ($people, $attached, $programs, $files): array {
+            $p       = $people[$e['advisor_id']] ?? null;
+            $program = $programs[$e['campaign_id']];
+            $out     = [
+                'campaign_id' => $e['campaign_id'], 'campaign_name' => $program['name'],
+                'id' => $e['id'], 'advisor_id' => $e['advisor_id'], 'studio_id' => $e['studio_id'],
+                'studio_name' => $people[$e['studio_id']]['full_name'] ?? '',
+                'advisor' => $p ? $this->public_profile($p) : null,
+                'enroll_date' => $e['enroll_date'], 'contract_signed_date' => $e['contract_signed_date'], 'window_end_date' => $e['window_end_date'],
+                'orientation_completed' => $e['orientation_completed'], 'welcome_package_status' => RewardEngine::welcome_status($e, $program['rules']),
+                'status' => $e['status'], 'units' => count(RewardEngine::counted_sales($e, $program['sales'][$e['advisor_id']] ?? [])),
+            ];
+            if ($files) {
+                $out['attachments'] = array_map(static fn($a) => [
+                    'id' => $a['id'], 'name' => $a['original_name'], 'size' => $a['file_size'], 'mime' => $a['mime_type'],
+                ], $attached[$e['id']] ?? []);
+            }
+            return $out;
+        }, $rows);
     }
 
     public function index(\WP_REST_Request $r)
@@ -94,7 +110,7 @@ final class EnrollmentController extends BaseController
         $rows = $r->get_param('live') && !$advisor
             ? Repository::live_enrollments($studio)
             : Repository::enrollments($campaign['id'], $studio, $advisor);
-        return rest_ensure_response(array_map(fn($e) => $this->present($e, $files), $rows));
+        return rest_ensure_response($this->present_all($rows, $files));
     }
 
     public function show(\WP_REST_Request $r)
@@ -122,8 +138,8 @@ final class EnrollmentController extends BaseController
         $studioId = $this->is_admin() ? (int) $r->get_param('studio_id') : $this->owner()['id'];
         // Admin may omit the studio to list everyone; a Studio Owner always has its own id here.
         $advisors = $studioId ? Repository::advisors_of($studioId) : Repository::profiles(['role_type' => 'vw_advisor']);
-        $rows     = array_filter($advisors, static fn($a) => $a['status'] === 'active'
-            && !Repository::enrollment_for($campaign['id'], $a['id']));
+        $enrolled = Repository::enrollments_by_advisor($campaign['id']);
+        $rows     = array_filter($advisors, static fn($a) => $a['status'] === 'active' && !isset($enrolled[$a['id']]));
         return rest_ensure_response(array_values(array_map([$this, 'public_profile'], $rows)));
     }
 

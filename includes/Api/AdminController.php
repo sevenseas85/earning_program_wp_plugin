@@ -5,6 +5,7 @@ use Vorwerk\Portal\Admin\ConfigTransfer;
 use Vorwerk\Portal\Data\Audit;
 use Vorwerk\Portal\Data\Repository;
 use Vorwerk\Portal\Engine\RewardEngine;
+use Vorwerk\Portal\Portal\ProgramPage;
 use Vorwerk\Portal\Support\Util;
 
 /** wp-admin console API: campaign, rules, users, audit log. Reads: Admin or Sale Admin. Writes: vw_manage. */
@@ -44,7 +45,8 @@ final class AdminController extends BaseController
             return $rule;
         }, Repository::rules($c['id'], false));
         $welcome = array_filter(Repository::awards($c['id'], null, null, 'earned'), static fn($a) => $a['metric_basis'] === 'enrollment');
-        return rest_ensure_response(['campaign' => $this->public_campaign($c), 'rules' => $rules, 'welcome_count' => count($welcome)]);
+        return rest_ensure_response(['campaign' => $this->public_campaign($c), 'rules' => $rules, 'welcome_count' => count($welcome),
+            'page' => $this->is_admin() ? ProgramPage::admin_info($c['id']) : null]);
     }
 
     public function save_campaign(\WP_REST_Request $r)
@@ -189,6 +191,7 @@ final class AdminController extends BaseController
         Audit::log('campaign.copy', 'vw_campaigns', $id, null,
             ['source' => $source['campaign_code'], 'campaign_code' => $code, 'rules' => count($rules)], null, $this->reason($r));
         Repository::commit();
+        ProgramPage::ensure_all();
 
         $payload = $this->campaign_payload(Repository::campaign($id))->get_data();
         $payload['programs'] = array_map(static fn($c) => ['id' => $c['id'], 'code' => $c['campaign_code'], 'name' => $c['campaign_name'], 'status' => $c['status']], Repository::campaigns());
@@ -339,46 +342,66 @@ final class AdminController extends BaseController
             return $this->invalid($errors);
         }
 
-        $full = self::full_name($first, $last);
-        $res  = wp_update_user(['ID' => $p['wp_user_id'], 'first_name' => $first, 'last_name' => $last, 'display_name' => $full, 'user_email' => $email]);
-        if (is_wp_error($res)) {
-            return $this->error('vw_user', $res->get_error_message());
-        }
-        Repository::update('profiles', [
-            'role_type' => $role, 'parent_studio_id' => $parent, 'first_name' => $first, 'last_name' => $last, 'full_name' => $full,
-            'email' => $email, 'phone' => $phone !== '' ? substr($phone, 0, 30) : null, 'advisor_code' => $code, 'dob' => $dob,
-            'status' => $status, 'updated_at' => Util::now(),
-        ], ['id' => $p['id']]);
-
-        if ($role !== $p['role_type']) {
-            (new \WP_User($p['wp_user_id']))->set_role($role);
-            update_user_meta($p['wp_user_id'], 'locale', in_array($role, self::STAFF, true) ? 'en_US' : '');
+        // All or nothing: a failure half way (for example while moving an Advisor) leaves everything as it was.
+        $after = null;
+        Repository::begin();
+        try {
+            $full = self::full_name($first, $last);
+            $res  = wp_update_user(['ID' => $p['wp_user_id'], 'first_name' => $first, 'last_name' => $last, 'display_name' => $full, 'user_email' => $email]);
+            if (is_wp_error($res)) {
+                throw new \RuntimeException($res->get_error_message());
+            }
+            self::must(Repository::update('profiles', [
+                'role_type' => $role, 'parent_studio_id' => $parent, 'first_name' => $first, 'last_name' => $last, 'full_name' => $full,
+                'email' => $email, 'phone' => $phone !== '' ? substr($phone, 0, 30) : null, 'advisor_code' => $code, 'dob' => $dob,
+                'status' => $status, 'updated_at' => Util::now(),
+            ], ['id' => $p['id']]));
+            if ($role !== $p['role_type']) {
+                (new \WP_User($p['wp_user_id']))->set_role($role);
+                update_user_meta($p['wp_user_id'], 'locale', in_array($role, self::STAFF, true) ? 'en_US' : '');
+            }
+            $after = $this->public_profile(Repository::profile($p['id']));
+            Audit::log('user.update', 'vw_profiles', $p['id'], $this->public_profile($p), $after, null, $reason);
+            // Moving or (de)activating an Advisor changes which studio counts them.
+            if ($role === 'vw_advisor') {
+                $this->resettle_advisor($p['id'], $p['parent_studio_id'], $parent);
+            }
+            Repository::commit();
+        } catch (\Throwable $ex) {
+            Repository::rollback();
+            clean_user_cache($p['wp_user_id']);
+            return $this->error('vw_user', 'Nothing was changed. ' . $ex->getMessage(), 500);
         }
         if ($status === 'inactive' && $p['status'] !== 'inactive') {
             \WP_Session_Tokens::get_instance($p['wp_user_id'])->destroy_all();
         }
-        $after = $this->public_profile(Repository::profile($p['id']));
-        Audit::log('user.update', 'vw_profiles', $p['id'], $this->public_profile($p), $after, null, $reason);
+        return rest_ensure_response($after);
+    }
 
-        // Moving or (de)activating an Advisor changes which studio counts them.
-        if ($role === 'vw_advisor') {
-            $engine = new RewardEngine();
-            $moved  = $parent !== $p['parent_studio_id'];
-            // Every live enrollment follows the Advisor; inactive programs stay with the old studio.
-            foreach ($moved ? Repository::live_enrollments_of($p['id']) : [] as $live) {
-                $where = ['campaign_id' => $live['campaign_id'], 'advisor_id' => $p['id']];
-                Repository::update('campaign_enrollments', ['studio_id' => $parent], ['id' => $live['id']]);
-                Repository::update('sales_ledger', ['studio_id' => $parent], $where);
-                Repository::update('reward_awards', ['studio_id' => $parent], ['campaign_id' => $live['campaign_id'], 'recipient_profile_id' => $p['id']]);
-            }
-            foreach (Repository::enrollments_of($p['id']) as $e) {
-                $engine->sync_advisor($e['campaign_id'], $p['id']);
-                if ($moved && $p['parent_studio_id']) {
-                    $engine->sync_studio($e['campaign_id'], $p['parent_studio_id']);
-                }
+    private static function must(bool $ok): void
+    {
+        if (!$ok) {
+            throw new \RuntimeException('The database refused a change.');
+        }
+    }
+
+    /** Re-check an Advisor's programs; when the studio changed, their live enrollments, sales and rewards follow them first. */
+    private function resettle_advisor(int $advisorId, ?int $from, int $to): void
+    {
+        $engine = new RewardEngine();
+        $moved  = $to !== $from;
+        // Every live enrollment follows the Advisor; inactive programs stay with the old studio.
+        foreach ($moved ? Repository::live_enrollments_of($advisorId) : [] as $live) {
+            self::must(Repository::update('campaign_enrollments', ['studio_id' => $to], ['id' => $live['id']]));
+            self::must(Repository::update('sales_ledger', ['studio_id' => $to], ['campaign_id' => $live['campaign_id'], 'advisor_id' => $advisorId]));
+            self::must(Repository::update('reward_awards', ['studio_id' => $to], ['campaign_id' => $live['campaign_id'], 'recipient_profile_id' => $advisorId]));
+        }
+        foreach (Repository::enrollments_of($advisorId) as $e) {
+            $engine->sync_advisor($e['campaign_id'], $advisorId);
+            if ($moved && $from) {
+                $engine->sync_studio($e['campaign_id'], $from);
             }
         }
-        return rest_ensure_response($after);
     }
 
     // ------------------------------------------------------------------- audit

@@ -22,6 +22,14 @@
   }
   const api = async (method, path, body) => (await request(method, path, body)).json();
 
+  /** Offer a blob as a file download. */
+  const saveBlob = (blob, name) => {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url; a.download = name; a.click();
+    URL.revokeObjectURL(url);
+  };
+
   /** The chosen program, remembered in this browser. */
   const savedProgram = () => {
     let id = '';
@@ -53,13 +61,14 @@
   document.addEventListener('alpine:init', () => {
     // ---------------------------------------------------- campaign & rules
     Alpine.data('vwCampaign', component(() => ({
-      form: null, rules: [], welcomeCount: 0, copy: null,
+      form: null, page: null, rules: [], welcomeCount: 0, copy: null,
       async init() { await this.run(() => this.reload()); },
       async reload() { this.form = null; this.rules = []; this.copy = null; this.apply(await api('GET', this.scoped('admin/campaign'))); },
       apply(d) {
         this.form = { ...d.campaign, lock_date: (d.campaign.lock_date || '').slice(0, 10), enroll_open_date: d.campaign.enroll_open_date || '', enroll_close_date: d.campaign.enroll_close_date || '' };
-        this.rules = d.rules;
+        this.rules = d.rules.map((r) => ({ ...r, saved_active: r.is_active })); // the badge shows what is saved
         this.welcomeCount = d.welcome_count;
+        this.page = d.page;
         const c = this.programs.find((x) => x.id === d.campaign.id);
         if (c) { c.name = d.campaign.name; c.status = d.campaign.status; }
       },
@@ -106,9 +115,12 @@
       async init() { await this.run(() => this.load()); },
       reload() { return this.load(); },
       async load() {
-        this.list = await api('GET', this.scoped('enrollments'));
-        this.unenrolled = this.ro ? [] : await api('GET', this.scoped('enrollments/available'));
-        this.studios = (await api('GET', 'admin/users')).studios;
+        const [list, unenrolled, people] = await Promise.all([
+          api('GET', this.scoped('enrollments')),
+          this.ro ? [] : api('GET', this.scoped('enrollments/available')),
+          api('GET', 'admin/users'),
+        ]);
+        this.list = list; this.unenrolled = unenrolled; this.studios = people.studios;
       },
       get filtered() { return this.list.filter((e) => matches(this.search, e.advisor.name, e.advisor.email, e.studio_name)); },
       add() {
@@ -184,10 +196,7 @@
       download(id, f) {
         return this.run(async () => {
           const res = await request('GET', 'enrollments/' + id + '/attachments/' + f.id);
-          const url = URL.createObjectURL(await res.blob());
-          const a = document.createElement('a');
-          a.href = url; a.download = f.name; a.click();
-          URL.revokeObjectURL(url);
+          saveBlob(await res.blob(), f.name);
         });
       },
     })));
@@ -198,15 +207,12 @@
       form: { advisor_id: '', invoice_date: '', invoice_no: '', serials: '', reason: '' },
       async init() { await this.run(() => this.load()); },
       reload() { return this.load(); },
-      async load() { this.list = await api('GET', this.scoped('sales')); this.enrollments = await api('GET', this.scoped('enrollments')); },
+      async load() { [this.list, this.enrollments] = await Promise.all([api('GET', this.scoped('sales')), api('GET', this.scoped('enrollments'))]); },
       get filtered() { return this.list.filter((s) => matches(this.search, s.serial_no, s.invoice_no, s.advisor_name)); },
       download(id, f) {
         return this.run(async () => {
           const res = await request('GET', 'sales/' + id + '/attachments/' + f.id);
-          const url = URL.createObjectURL(await res.blob());
-          const a = document.createElement('a');
-          a.href = url; a.download = f.name; a.click();
-          URL.revokeObjectURL(url);
+          saveBlob(await res.blob(), f.name);
         });
       },
       add(ev) {
@@ -280,10 +286,8 @@
         // A leading =, +, - or @ would run as a formula in a spreadsheet.
         const esc = (v) => { const s = String(v ?? ''); return '"' + (/^[=+\-@\t\r]/.test(s) ? "'" + s : s).replace(/"/g, '""') + '"'; };
         const lines = [head.join(',')].concat(this.shown.map((a) => head.map((k) => esc(a[k])).join(',')));
-        const url = URL.createObjectURL(new Blob(['﻿' + lines.join('\n')], { type: 'text/csv;charset=utf-8' }));
-        const link = document.createElement('a');
-        link.href = url; link.download = 'tm7-rewards-' + this.programs.find((c) => String(c.id) === this.campaignId).code + '-' + this.today + '.csv'; link.click();
-        URL.revokeObjectURL(url);
+        saveBlob(new Blob(['﻿' + lines.join('\n')], { type: 'text/csv;charset=utf-8' }),
+          'tm7-rewards-' + this.programs.find((c) => String(c.id) === this.campaignId).code + '-' + this.today + '.csv');
       },
     })));
 

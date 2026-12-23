@@ -25,7 +25,9 @@ defined('ABSPATH') || exit;
         <label>Status<select x-model="form.status"><option value="draft">Draft</option><option value="active">Active</option><option value="locked">Locked</option><option value="archived">Archived</option></select></label>
       </div>
       <p x-show="!ro"><button class="button button-primary" :disabled="busy">Save campaign</button>
-        <button type="button" class="button" :disabled="busy || !!copy" @click="startCopy()">Copy this program…</button></p>
+        <button type="button" class="button" :disabled="busy || !!copy" @click="startCopy()">Copy this program…</button>
+        <a class="button" x-show="page" :href="page && page.url">Edit program page</a>
+        <span class="description" x-show="page && !page.published">The program page is a draft: people do not see it in the portal until you publish it.</span></p>
       </fieldset>
     </form>
   </template>
@@ -66,7 +68,7 @@ defined('ABSPATH') || exit;
 
   <template x-for="r in rules" :key="r.id">
     <form class="vw-card" @submit.prevent="saveRule(r)">
-      <h2><span x-text="r.rule_label"></span> <span class="vw-badge" :class="r.is_active ? 'active' : 'archived'" x-text="r.is_active ? 'active' : 'inactive'"></span></h2>
+      <h2><span x-text="r.rule_label"></span> <span class="vw-badge" :class="r.saved_active ? 'active' : 'archived'" x-text="r.saved_active ? 'active' : 'inactive'"></span></h2>
       <p class="description" x-text="(r.target_role==='advisor' ? 'Advisor' : 'Studio Owner') + ' · ' + r.metric_basis.replaceAll('_',' ') + ' · ' + r.reward_category.replaceAll('_',' ') + ' · funded by ' + (r.reward_funded_by==='vvn' ? 'Vorwerk Vietnam' : 'Studio Owner')"></p>
       <p class="description" x-show="r.metric_basis==='enrollment'" x-text="'Welcome gifts earned so far: ' + welcomeCount + ' (one per eligible enrollment, no limit)'"></p>
       <fieldset class="vw-fs" :disabled="ro">
@@ -84,7 +86,8 @@ defined('ABSPATH') || exit;
         <label x-show="r.metric_basis==='active_advisors_count' || r.metric_basis==='personal_units'">Fixed window to <small x-show="r.metric_basis==='personal_units'">(empty = days from enroll; same date for every Advisor)</small><input type="date" x-model="r.fixed_window_end" :disabled="r.metric_basis!=='active_advisors_count' &amp;&amp; r.metric_basis!=='personal_units'"></label>
       </div>
       <div class="vw-errs" x-show="welcomeOutside(r, form)">No enrollment in this program can get this gift: the gift dates are outside the enrollment period.</div>
-      <p><label><input type="checkbox" :checked="!!r.is_active" @change="r.is_active = $event.target.checked ? 1 : 0"> Active</label></p>
+      <p><label><input type="checkbox" :checked="!!r.is_active" @change="r.is_active = $event.target.checked ? 1 : 0"> Active</label>
+        <strong x-show="!!r.is_active !== !!r.saved_active"> Not saved yet: click "Save rule".</strong></p>
       <p x-show="!ro"><button class="button" :disabled="busy">Save rule</button></p>
       </fieldset>
     </form>

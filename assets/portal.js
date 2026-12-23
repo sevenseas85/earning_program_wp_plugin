@@ -1,7 +1,7 @@
 /* Vorwerk Earning Portal – Alpine component. Registered before Alpine starts. */
 document.addEventListener('alpine:init', () => {
   const blankEnroll = () => ({ campaign_id: '', advisor_id: '', first_name: '', last_name: '', dob: '', email: '', phone: '', contract_signed_date: '', enroll_date: '' });
-  const blankSale = () => ({ campaign_id: '', advisor_id: '', invoice_date: '', invoice_no: '', serials: [''] });
+  const blankSale = () => ({ advisor_id: '', invoice_date: '', invoice_no: '', serials: [''] });
 
   Alpine.data('vwPortal', () => ({
     cfg: window.VW_PORTAL,
@@ -32,6 +32,7 @@ document.addEventListener('alpine:init', () => {
     live: [],       // enrollments that can take a sale, across programs
     team: [],
     dash: null,
+    dashView: '',
     chart: null,
     enrollments: [],
     sales: [],
@@ -51,6 +52,7 @@ document.addEventListener('alpine:init', () => {
     notesTotal: 0,
     notesPage: 1,
     poll: null,
+    seq: {},        // number of the newest request per kind, see latest()
 
     // ------------------------------------------------------------ language
     /** Translated text from PHP; %s placeholders are filled in order. */
@@ -93,6 +95,17 @@ document.addEventListener('alpine:init', () => {
       try { return await fn(); } catch (e) { this[errKey] = e.message; } finally { this.busy = false; }
     },
 
+    /** Result of the newest request of this kind; undefined when a newer one has started meanwhile. */
+    async latest(kind, fn) {
+      const n = this.seq[kind] = (this.seq[kind] || 0) + 1;
+      try {
+        const data = await fn();
+        return n === this.seq[kind] ? data : undefined;
+      } catch (e) {
+        if (n === this.seq[kind]) throw e;
+      }
+    },
+
     vnd(v) { return new Intl.NumberFormat('vi-VN').format(v || 0) + ' VND'; },
     mmss(s) { s = Math.max(0, s); return String(Math.floor(s / 60)).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0'); },
     get isOwner() { return !!(this.me && this.me.profile && this.me.profile.role_type === 'vw_studio_owner'); },
@@ -114,22 +127,25 @@ document.addEventListener('alpine:init', () => {
     },
     /** Own Advisors who are active and have a live enrollment. */
     get sellers() { return this.live.filter(e => e.advisor && e.advisor.status === 'active'); },
-    /** Programs that have at least one Advisor who can take a sale; each program keeps its own sales. */
-    get salePrograms() {
-      const seen = new Map();
-      this.sellers.forEach(e => { if (!seen.has(String(e.campaign_id))) seen.set(String(e.campaign_id), { id: String(e.campaign_id), name: e.campaign_name }); });
-      return [...seen.values()];
+    /** Advisors who can take a sale in the program being viewed; each program keeps its own sales. */
+    get programSellers() { return this.sellers.filter(e => String(e.campaign_id) === String(this.campaignId)); },
+    /** Reload who can take a sale; keep the chosen Advisor only if they are in this program too. */
+    loadSellers() {
+      return this.run(async () => {
+        const live = await this.latest('live', () => this.api('GET', 'enrollments' + this.query({ live: 1 })));
+        if (!live) return;
+        this.live = live;
+        this.checkSeller();
+      });
     },
-    /** Advisors enrolled in the program chosen in the sale form. */
-    get programSellers() { return this.sellers.filter(e => String(e.campaign_id) === String(this.sale.campaign_id)); },
-    /** A new program: keep the Advisor only if they are in it too. */
-    pickSaleProgram() {
+    checkSeller() {
       if (!this.programSellers.some(e => String(e.advisor_id) === String(this.sale.advisor_id))) this.sale.advisor_id = '';
     },
-    /** With a single program, choose it so the form needs one step less. */
-    autoSaleProgram() {
-      const p = this.salePrograms;
-      if (p.length === 1 && !this.sale.campaign_id) this.sale.campaign_id = p[0].id;
+    /** Program changed in the sale form: it is the same choice as on the Dashboard and in Records. */
+    changeSaleProgram() {
+      this.setProgram(this.campaignId);
+      this.checkSeller();
+      return this.loadSellers();
     },
     get fileNames() { return this.files.map(f => f.name).join(', '); },
 
@@ -221,23 +237,38 @@ document.addEventListener('alpine:init', () => {
     },
 
     async fetchDashboard() {
-      if (this.isStaff && !this.studioId) { this.dash = null; return; }
+      const none = this.isStaff && !this.studioId;
       const q = this.query(this.viewerId ? { advisor_id: this.viewerId } : {});
-      this.dash = await this.api('GET', 'dashboard' + q);
+      const dash = await this.latest('dash', async () => (none ? null : this.api('GET', 'dashboard' + q)));
+      if (dash === undefined) return;
+      this.showDash(dash);
+      if (!dash) return;
       if (this.dash.view === 'studio') this.team = this.dash.advisors;
       setTimeout(() => this.drawChart(), 60); // wait for x-if templates to render the canvas
     },
     loadDashboard() { return this.run(() => this.fetchDashboard()); },
+    /** View another program: drop the figures of the previous one. */
+    /** Without figures the boxes are hidden by dashView; the old object stays, as Alpine may still read it once. */
+    showDash(dash) {
+      this.dashView = dash ? dash.view : '';
+      if (dash) this.dash = dash;
+    },
+    setProgram(id) {
+      this.campaignId = String(id);
+      this.showDash(null);
+      this.enrollments = [];
+      this.sales = [];
+    },
     changeProgram() {
-      this.dash = null;
-      return this.openTab(this.tab === 'records' ? 'records' : 'dashboard');
+      this.setProgram(this.campaignId);
+      return this.openTab(['records', 'info'].includes(this.tab) ? this.tab : 'dashboard');
     },
 
     /** Switching Studio discards everything loaded or half-typed for the previous one. */
     changeStudio() {
       this.viewerId = '';
       this.team = [];
-      this.dash = null;
+      this.showDash(null);
       this.enrollments = [];
       this.live = [];
       this.available = [];
@@ -245,10 +276,9 @@ document.addEventListener('alpine:init', () => {
       this.enroll = blankEnroll();
       this.files = [];
       this.sale = blankSale();
-      this.saleFiles = [];
       this.reason = '';
       if (this.$refs.enrollForm) this.$refs.enrollForm.reset();
-      if (this.$refs.saleForm) this.$refs.saleForm.reset();
+      this.clearSaleFiles();
       return this.openTab('dashboard');
     },
 
@@ -262,11 +292,12 @@ document.addEventListener('alpine:init', () => {
       this.review = null;
       this.saleReview = null;
       if (t === 'dashboard') await this.loadDashboard();
-      if (t === 'sale') await this.run(async () => { this.live = await this.api('GET', 'enrollments' + this.query({ live: 1 })); this.autoSaleProgram(); });
+      if (t === 'sale') await this.loadSellers();
       if (t === 'records') {
         await this.run(async () => {
-          this.enrollments = await this.api('GET', 'enrollments' + this.query());
-          this.sales = await this.api('GET', 'sales' + this.query());
+          const q = this.query();
+          const rows = await this.latest('records', () => Promise.all([this.api('GET', 'enrollments' + q), this.api('GET', 'sales' + q)]));
+          if (rows) [this.enrollments, this.sales] = rows;
         });
       }
       if (t === 'enroll') {
@@ -402,7 +433,7 @@ document.addEventListener('alpine:init', () => {
       return this.run(async () => {
         const returning = !!this.enroll.advisor_id;
         const e = await this.api('POST', 'enrollments', this.enrollData(false));
-        this.campaignId = String(e.campaign_id);
+        this.setProgram(e.campaign_id);
         this.viewerId = '';
         this.enroll = blankEnroll();
         this.enroll.campaign_id = this.campaignId;
@@ -419,9 +450,15 @@ document.addEventListener('alpine:init', () => {
 
     // ----------------------------------------------------------------- sales
     pickSaleFiles(e) { this.saleFiles = this.checkFiles(e); },
+    /** Not form.reset(): that would also put the shared program back to the first one. */
+    clearSaleFiles() {
+      this.saleFiles = [];
+      if (this.$refs.saleFiles) this.$refs.saleFiles.value = '';
+    },
     saleData(dryRun) {
       const data = new FormData();
-      ['campaign_id', 'advisor_id', 'invoice_date', 'invoice_no'].forEach(k => data.append(k, this.sale[k]));
+      data.append('campaign_id', this.campaignId);
+      ['advisor_id', 'invoice_date', 'invoice_no'].forEach(k => data.append(k, this.sale[k]));
       this.sale.serials.forEach(s => data.append('serials[]', s));
       this.saleFiles.forEach(f => data.append('attachments[]', f));
       data.append('reason', this.reason);
@@ -438,9 +475,7 @@ document.addEventListener('alpine:init', () => {
       return this.run(async () => {
         const d = await this.api('POST', 'sales', this.saleData(false));
         this.sale = blankSale();
-        this.autoSaleProgram();
-        this.saleFiles = [];
-        this.$refs.saleForm.reset();
+        this.clearSaleFiles();
         this.reason = '';
         this.saleReview = null;
         this.done = this.t('sales_saved', d.created);

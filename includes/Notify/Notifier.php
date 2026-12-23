@@ -2,6 +2,7 @@
 namespace Vorwerk\Portal\Notify;
 
 use Vorwerk\Portal\Data\Repository;
+use Vorwerk\Portal\Engine\RewardEngine;
 use Vorwerk\Portal\Support\Util;
 
 /**
@@ -62,11 +63,23 @@ final class Notifier
         ];
     }
 
+    /** Run something in the site language; the previous language always comes back, also after an error. */
+    private static function in_site_language(callable $fn)
+    {
+        $switched = switch_to_locale(get_locale());
+        try {
+            return $fn();
+        } finally {
+            if ($switched) {
+                restore_previous_locale();
+            }
+        }
+    }
+
     /** Built-in templates, in the site language. */
     public static function defaults(): array
     {
-        $switched = switch_to_locale(get_locale());
-        $out = [
+        return self::in_site_language(static fn() => [
             self::ENROLLMENT => [
                 'email'      => true,
                 'recipients' => (string) get_option('admin_email'),
@@ -79,11 +92,7 @@ final class Notifier
                 'subject'    => __('New reward earned: {reward} for {recipient_name}', 'vorwerk-earning-portal'),
                 'body'       => __("{recipient_name} ({recipient_code}, {recipient_role}) of studio {studio_name} earned {reward} in {campaign} on {earned_date}.\nRule: {rule}\nValue: {amount}\nFunded by: {funded_by}\n\n{admin_url}", 'vorwerk-earning-portal'),
             ],
-        ];
-        if ($switched) {
-            restore_previous_locale();
-        }
-        return $out;
+        ]);
     }
 
     /** Saved settings over the defaults. */
@@ -157,41 +166,42 @@ final class Notifier
     public static function enrollment(int $enrollmentId): void
     {
         try {
-            $e = Repository::enrollment($enrollmentId);
-            if (!$e) {
-                return;
-            }
-            $switched = switch_to_locale(get_locale());
-            $advisor  = Repository::profile($e['advisor_id']) ?: [];
-            $studio   = Repository::profile($e['studio_id']) ?: [];
-            $campaign = Repository::campaign($e['campaign_id']) ?: [];
-            $welcome  = \Vorwerk\Portal\Engine\RewardEngine::welcome_status($e, Repository::rules($e['campaign_id'], false));
-            $vars     = [
-                '{advisor_name}'    => (string) ($advisor['full_name'] ?? ''),
-                '{advisor_code}'    => (string) ($advisor['advisor_code'] ?? ''),
-                '{advisor_email}'   => (string) ($advisor['email'] ?? ''),
-                '{advisor_phone}'   => (string) ($advisor['phone'] ?? ''),
-                '{enroll_date}'     => Util::human_date($e['enroll_date']),
-                '{window_end_date}' => Util::human_date((string) $e['window_end_date']),
-                '{welcome_package}' => $welcome === 'not_eligible' ? __('Not eligible', 'vorwerk-earning-portal')
-                    : ($welcome === 'sent' ? __('Sent', 'vorwerk-earning-portal') : __('Pending', 'vorwerk-earning-portal')),
-                '{created_by}'      => wp_get_current_user()->display_name ?: '—',
-                '{admin_url}'       => admin_url('admin.php?page=vw-enrollments'),
-            ] + self::common($campaign, $studio);
-            $feed = [
-                'title' => sprintf(__('New enrollment: %s', 'vorwerk-earning-portal'), $vars['{advisor_name}']),
-                'body'  => sprintf(__('%1$s was enrolled in %2$s on %3$s by studio %4$s.', 'vorwerk-earning-portal'),
-                    $vars['{advisor_name}'], $vars['{campaign}'], $vars['{enroll_date}'], $vars['{studio_name}']),
-            ];
-            self::dispatch(self::ENROLLMENT, $e['id'], $vars, $feed, [
-                'campaign_id' => $e['campaign_id'], 'studio_id' => $e['studio_id'], 'profile_id' => $e['advisor_id'],
-            ]);
-            if ($switched) {
-                restore_previous_locale();
-            }
+            self::in_site_language(static fn() => self::announce_enrollment($enrollmentId));
         } catch (\Throwable $ex) {
             error_log('Vorwerk Earning Portal: enrollment notification failed: ' . $ex->getMessage());
         }
+    }
+
+    private static function announce_enrollment(int $enrollmentId): void
+    {
+        $e = Repository::enrollment($enrollmentId);
+        if (!$e) {
+            return;
+        }
+        $advisor  = Repository::profile($e['advisor_id']) ?: [];
+        $studio   = Repository::profile($e['studio_id']) ?: [];
+        $campaign = Repository::campaign($e['campaign_id']) ?: [];
+        $welcome  = RewardEngine::welcome_status($e, Repository::rules($e['campaign_id'], false));
+        $vars     = [
+            '{advisor_name}'    => (string) ($advisor['full_name'] ?? ''),
+            '{advisor_code}'    => (string) ($advisor['advisor_code'] ?? ''),
+            '{advisor_email}'   => (string) ($advisor['email'] ?? ''),
+            '{advisor_phone}'   => (string) ($advisor['phone'] ?? ''),
+            '{enroll_date}'     => Util::human_date($e['enroll_date']),
+            '{window_end_date}' => Util::human_date((string) $e['window_end_date']),
+            '{welcome_package}' => $welcome === 'not_eligible' ? __('Not eligible', 'vorwerk-earning-portal')
+                : ($welcome === 'sent' ? __('Sent', 'vorwerk-earning-portal') : __('Pending', 'vorwerk-earning-portal')),
+            '{created_by}'      => wp_get_current_user()->display_name ?: '—',
+            '{admin_url}'       => admin_url('admin.php?page=vw-enrollments'),
+        ] + self::common($campaign, $studio);
+        $feed = [
+            'title' => sprintf(__('New enrollment: %s', 'vorwerk-earning-portal'), $vars['{advisor_name}']),
+            'body'  => sprintf(__('%1$s was enrolled in %2$s on %3$s by studio %4$s.', 'vorwerk-earning-portal'),
+                $vars['{advisor_name}'], $vars['{campaign}'], $vars['{enroll_date}'], $vars['{studio_name}']),
+        ];
+        self::dispatch(self::ENROLLMENT, $e['id'], $vars, $feed, [
+            'campaign_id' => $e['campaign_id'], 'studio_id' => $e['studio_id'], 'profile_id' => $e['advisor_id'],
+        ]);
     }
 
     /**
@@ -212,20 +222,19 @@ final class Notifier
         self::$awards = [];
         foreach ($ids as $id) {
             try {
-                self::reward($id);
+                self::in_site_language(static fn() => self::announce_reward($id));
             } catch (\Throwable $ex) {
                 error_log('Vorwerk Earning Portal: reward notification failed: ' . $ex->getMessage());
             }
         }
     }
 
-    private static function reward(int $awardId): void
+    private static function announce_reward(int $awardId): void
     {
         $a = Repository::award($awardId);
         if (!$a || $a['status'] !== 'earned') {
             return;
         }
-        $switched  = switch_to_locale(get_locale());
         $recipient = Repository::profile($a['recipient_profile_id']) ?: [];
         $studio    = Repository::profile($a['studio_id']) ?: [];
         $rule      = Repository::rule($a['rule_id']) ?: [];
@@ -251,9 +260,6 @@ final class Notifier
         self::dispatch(self::REWARD, $a['id'], $vars, $feed, [
             'campaign_id' => $a['campaign_id'], 'studio_id' => $a['studio_id'], 'profile_id' => $a['recipient_profile_id'],
         ]);
-        if ($switched) {
-            restore_previous_locale();
-        }
     }
 
     private static function common(array $campaign, array $studio): array
@@ -298,8 +304,7 @@ final class Notifier
     /** "Send test email" on the settings screen: sample values, nothing is recorded. */
     public static function test(string $event, array $cfg, array $to): bool
     {
-        $switched = switch_to_locale(get_locale());
-        $sample   = [];
+        $sample = [];
         foreach (array_keys(self::placeholders()[$event]) as $key) {
             $sample[$key] = '[' . trim($key, '{}') . ']';
         }
@@ -308,10 +313,6 @@ final class Notifier
             '{portal_url}' => Util::portal_url(), '{admin_url}' => admin_url('admin.php?page=vw-notifications'),
         ]);
         $subject = '[TEST] ' . str_replace(["\r", "\n"], ' ', strtr($cfg['subject'], $sample));
-        $ok      = wp_mail($to, $subject, strtr($cfg['body'], $sample));
-        if ($switched) {
-            restore_previous_locale();
-        }
-        return (bool) $ok;
+        return (bool) self::in_site_language(static fn() => wp_mail($to, $subject, strtr($cfg['body'], $sample)));
     }
 }

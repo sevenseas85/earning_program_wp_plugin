@@ -71,32 +71,23 @@ final class CsvExport
         return preg_match('/^[=+\-@\t\r]/', $s) ? "'" . $s : $s;
     }
 
-    /** Cached profile lookups. */
-    private static function person(?int $id): array
-    {
-        static $cache = [];
-        if (!$id) {
-            return [];
-        }
-        if (!array_key_exists($id, $cache)) {
-            $cache[$id] = Repository::profile($id) ?: [];
-        }
-        return $cache[$id];
-    }
-
     private static function enrollments(int $campaignId, ?int $studio): array
     {
-        $rules = Repository::rules($campaignId, false);
-        $rows  = [['Advisor code', 'Advisor', 'Email', 'Phone', 'Studio', 'Enroll date', 'Contract signed', 'Window ends',
+        $list   = Repository::enrollments($campaignId, $studio);
+        $people = Repository::profiles_by_id(array_merge(array_column($list, 'advisor_id'), array_column($list, 'studio_id')));
+        $sales  = Repository::sales_by_advisor($campaignId);
+        $files  = Repository::enrollment_attachments(array_column($list, 'id'));
+        $rules  = Repository::rules($campaignId, false);
+        $rows   = [['Advisor code', 'Advisor', 'Email', 'Phone', 'Studio', 'Enroll date', 'Contract signed', 'Window ends',
             'TM7 counted', 'Welcome Package', 'Orientation', 'Status', 'Attachments']];
-        foreach (Repository::enrollments($campaignId, $studio) as $e) {
-            $a      = self::person($e['advisor_id']);
+        foreach ($list as $e) {
+            $a      = $people[$e['advisor_id']] ?? [];
             $rows[] = [
-                $a['advisor_code'] ?? '', $a['full_name'] ?? '', $a['email'] ?? '', $a['phone'] ?? '', self::person($e['studio_id'])['full_name'] ?? '',
+                $a['advisor_code'] ?? '', $a['full_name'] ?? '', $a['email'] ?? '', $a['phone'] ?? '', $people[$e['studio_id']]['full_name'] ?? '',
                 $e['enroll_date'], $e['contract_signed_date'], $e['window_end_date'],
-                count(RewardEngine::counted_sales($e, Repository::sales($campaignId, null, $e['advisor_id']))),
+                count(RewardEngine::counted_sales($e, $sales[$e['advisor_id']] ?? [])),
                 RewardEngine::welcome_status($e, $rules), $e['orientation_completed'] ? 'yes' : 'no', $e['status'],
-                count(Repository::attachments($e['id'])),
+                count($files[$e['id']] ?? []),
             ];
         }
         return $rows;
@@ -105,15 +96,15 @@ final class CsvExport
     private static function sales(int $campaignId, ?int $studio): array
     {
         $rows = [['Invoice date', 'Invoice number', 'Serial number', 'Advisor code', 'Advisor', 'Studio', 'Status', 'Counted', 'Recorded at', 'Attachments']];
-        $enr   = [];
-        $sales = Repository::sales($campaignId, $studio);
-        $files = Repository::sale_attachments(array_column($sales, 'id'));
+        $sales  = Repository::sales($campaignId, $studio);
+        $people = Repository::profiles_by_id(array_merge(array_column($sales, 'advisor_id'), array_column($sales, 'studio_id')));
+        $enr    = Repository::enrollments_by_advisor($campaignId);
+        $files  = Repository::sale_attachments(array_column($sales, 'id'));
         foreach ($sales as $s) {
-            $enr[$s['advisor_id']] = $enr[$s['advisor_id']] ?? Repository::enrollment_for($campaignId, $s['advisor_id']);
-            $a      = self::person($s['advisor_id']);
+            $a      = $people[$s['advisor_id']] ?? [];
             $rows[] = [
                 $s['invoice_date'], $s['invoice_no'], $s['serial_no'], $a['advisor_code'] ?? '', $a['full_name'] ?? '',
-                self::person($s['studio_id'])['full_name'] ?? '', $s['status'], RewardEngine::counts($enr[$s['advisor_id']], $s) ? 'yes' : 'no',
+                $people[$s['studio_id']]['full_name'] ?? '', $s['status'], RewardEngine::counts($enr[$s['advisor_id']] ?? null, $s) ? 'yes' : 'no',
                 $s['created_at'], count($files[$s['id']] ?? []),
             ];
         }
@@ -139,10 +130,12 @@ final class CsvExport
     {
         $roles = ['vw_admin' => 'Vorwerk Admin', 'vw_sale_admin' => 'Sale Admin', 'vw_studio_owner' => 'Studio Owner', 'vw_advisor' => 'Advisor'];
         $rows  = [['Code', 'Name', 'Role', 'Studio', 'Email', 'Phone', 'Date of birth', 'Join date', 'Status']];
-        foreach (Repository::profiles($studio ? ['parent' => $studio] : []) as $p) {
+        $list    = Repository::profiles($studio ? ['parent' => $studio] : []);
+        $studios = Repository::profiles_by_id(array_column($list, 'parent_studio_id'));
+        foreach ($list as $p) {
             $rows[] = [
                 $p['advisor_code'], $p['full_name'], $roles[$p['role_type']] ?? $p['role_type'],
-                $p['parent_studio_id'] ? (self::person($p['parent_studio_id'])['full_name'] ?? '') : '',
+                $studios[$p['parent_studio_id']]['full_name'] ?? '',
                 $p['email'], $p['phone'], $p['dob'], $p['join_date'], $p['status'],
             ];
         }

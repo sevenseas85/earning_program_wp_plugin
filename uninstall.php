@@ -19,6 +19,9 @@ foreach (['vw_ep_db_version', 'vw_ep_portal_page_id', 'vw_ep_serial_pattern', 'v
     delete_option($option);
 }
 if (defined('VW_EP_DELETE_DATA') && VW_EP_DELETE_DATA) {
+    foreach ($wpdb->get_col("SELECT ID FROM {$wpdb->posts} WHERE post_type = 'vw_program_page'") as $page) {
+        wp_delete_post((int) $page, true);
+    }
     foreach (['profiles', 'campaigns', 'campaign_enrollments', 'enrollment_attachments', 'matrix_rules', 'sales_ledger', 'reward_awards', 'audit_logs', 'notifications', 'notification_reads', 'sale_attachments'] as $t) {
         $wpdb->query("DROP TABLE IF EXISTS `{$wpdb->prefix}vw_{$t}`");
     }

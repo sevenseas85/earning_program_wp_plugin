@@ -58,12 +58,13 @@ defined('ABSPATH') || exit;
       <button type="button" class="tab" x-show="canWrite" :class="tab==='enroll' && 'tab-on'" @click="openTab('enroll')"><?php esc_html_e('Enroll Advisor', 'vorwerk-earning-portal'); ?></button>
       <button type="button" class="tab" x-show="canWrite" :class="tab==='sale' && 'tab-on'" @click="openTab('sale')"><?php esc_html_e('Add sales', 'vorwerk-earning-portal'); ?></button>
       <button type="button" class="tab" x-show="canRead" :class="tab==='records' && 'tab-on'" @click="openTab('records')"><?php esc_html_e('Records', 'vorwerk-earning-portal'); ?></button>
+      <button type="button" class="tab" :class="tab==='info' && 'tab-on'" @click="openTab('info')"><?php esc_html_e('Program rules', 'vorwerk-earning-portal'); ?></button>
       <button type="button" class="tab" :class="tab==='notifications' && 'tab-on'" @click="openTab('notifications')">
         <?php esc_html_e('Notifications', 'vorwerk-earning-portal'); ?><span class="tab-count" x-show="unread" x-text="unread > 99 ? '99+' : unread"></span>
       </button>
     </div>
 
-    <div class="controls" x-show="campaigns.length > 1 && (tab==='dashboard' || tab==='records')">
+    <div class="controls" x-show="campaigns.length > 1 && ['dashboard','records','info'].includes(tab)">
       <label class="field"><?php esc_html_e('Program', 'vorwerk-earning-portal'); ?>
         <select class="input" x-model="campaignId" @change="changeProgram()" :disabled="busy">
           <template x-for="c in campaigns" :key="c.id"><option :value="String(c.id)" :selected="String(c.id)===campaignId" x-text="c.name"></option></template>
@@ -81,8 +82,23 @@ defined('ABSPATH') || exit;
       <span class="muted" x-show="busy"><?php esc_html_e('Loading…', 'vorwerk-earning-portal'); ?></span>
     </div>
 
+    <!-- ===================== program rules (edited in wp-admin: Program pages) ===================== -->
+    <div x-show="tab==='info'">
+      <?php $vw_pages = \Vorwerk\Portal\Portal\ProgramPage::published(); ?>
+      <?php foreach (\Vorwerk\Portal\Data\Repository::open_campaigns() as $vw_program) : ?>
+        <section class="card" x-show="campaignId==='<?php echo (int) $vw_program['id']; ?>'">
+          <h2><?php echo esc_html($vw_program['campaign_name']); ?></h2>
+          <?php if (!empty($vw_pages[$vw_program['id']])) : ?>
+            <div class="vw-info" x-ignore><?php echo $vw_pages[$vw_program['id']]; // phpcs:ignore -- editor content, already filtered ?></div>
+          <?php else : ?>
+            <p class="muted"><?php esc_html_e('The rules of this program have not been published yet.', 'vorwerk-earning-portal'); ?></p>
+          <?php endif; ?>
+        </section>
+      <?php endforeach; ?>
+    </div>
+
     <!-- ===================== one Advisor ===================== -->
-    <template x-if="tab==='dashboard' && dash && dash.view==='advisor'">
+    <template x-if="tab==='dashboard' && dashView==='advisor'">
       <div class="stack">
         <div class="card" x-show="!dash.enrollment">
           <p><strong x-text="dash.advisor.name"></strong> <?php esc_html_e('is not enrolled in this program yet.', 'vorwerk-earning-portal'); ?></p>
@@ -92,7 +108,7 @@ defined('ABSPATH') || exit;
           <div class="stack">
             <p class="notice" x-show="dash.enrollment.status==='inactive'"><?php esc_html_e('This enrollment is inactive. Nothing new can be earned in it.', 'vorwerk-earning-portal'); ?></p>
             <div class="kpis">
-              <div class="kpi"><p class="kpi-label"><?php esc_html_e('TM7 sold in window', 'vorwerk-earning-portal'); ?></p><p class="kpi-value kpi-brand" x-text="dash.units"></p></div>
+              <div class="kpi"><p class="kpi-label"><?php esc_html_e('TM7 sold in window', 'vorwerk-earning-portal'); ?></p><p class="kpi-value kpi-brand" x-text="dash.units"></p><p class="muted" x-text="dash.campaign.name"></p></div>
               <div class="kpi"><p class="kpi-label"><?php esc_html_e('Days left', 'vorwerk-earning-portal'); ?></p><p class="kpi-value" x-text="dash.enrollment.days_left"></p></div>
               <div class="kpi"><p class="kpi-label"><?php esc_html_e('Window ends', 'vorwerk-earning-portal'); ?></p><p class="kpi-value" x-text="d(dash.enrollment.window_end_date)"></p></div>
               <div class="kpi"><p class="kpi-label"><?php esc_html_e('Welcome Package', 'vorwerk-earning-portal'); ?></p><p class="kpi-value" x-text="t('package_' + dash.enrollment.welcome_package_status)"></p></div>
@@ -148,11 +164,11 @@ defined('ABSPATH') || exit;
     </template>
 
     <!-- ===================== studio overview ===================== -->
-    <template x-if="tab==='dashboard' && dash && dash.view==='studio'">
+    <template x-if="tab==='dashboard' && dashView==='studio'">
       <div class="stack">
         <div class="kpis">
           <div class="kpi"><p class="kpi-label"><?php esc_html_e('Enrolled Advisors', 'vorwerk-earning-portal'); ?></p><p class="kpi-value" x-text="dash.kpis.enrolled"></p></div>
-          <div class="kpi"><p class="kpi-label"><?php esc_html_e('TM7 sold', 'vorwerk-earning-portal'); ?></p><p class="kpi-value kpi-brand" x-text="dash.kpis.units"></p></div>
+          <div class="kpi"><p class="kpi-label"><?php esc_html_e('TM7 sold', 'vorwerk-earning-portal'); ?></p><p class="kpi-value kpi-brand" x-text="dash.kpis.units"></p><p class="muted" x-text="dash.campaign.name"></p></div>
           <div class="kpi"><p class="kpi-label"><?php esc_html_e('Qualified Advisors', 'vorwerk-earning-portal'); ?></p><p class="kpi-value" x-text="dash.kpis.qualified"></p></div>
         </div>
 
@@ -186,13 +202,14 @@ defined('ABSPATH') || exit;
           <h3><?php esc_html_e('Advisors', 'vorwerk-earning-portal'); ?></h3>
           <div class="table-wrap">
             <table class="table">
-              <thead><tr><th><?php esc_html_e('Name', 'vorwerk-earning-portal'); ?></th><th><?php esc_html_e('Code', 'vorwerk-earning-portal'); ?></th><th><?php esc_html_e('Enrolled', 'vorwerk-earning-portal'); ?></th><th><?php esc_html_e('Window ends', 'vorwerk-earning-portal'); ?></th><th class="num"><?php esc_html_e('TM7', 'vorwerk-earning-portal'); ?></th><th class="num"><?php esc_html_e('Days left', 'vorwerk-earning-portal'); ?></th><th><?php esc_html_e('Welcome Package', 'vorwerk-earning-portal'); ?></th><th><?php esc_html_e('Status', 'vorwerk-earning-portal'); ?></th></tr></thead>
+              <thead><tr><th><?php esc_html_e('Name', 'vorwerk-earning-portal'); ?></th><th><?php esc_html_e('Code', 'vorwerk-earning-portal'); ?></th><th><?php esc_html_e('Program', 'vorwerk-earning-portal'); ?></th><th><?php esc_html_e('Enrolled', 'vorwerk-earning-portal'); ?></th><th><?php esc_html_e('Window ends', 'vorwerk-earning-portal'); ?></th><th class="num"><?php esc_html_e('TM7', 'vorwerk-earning-portal'); ?></th><th class="num"><?php esc_html_e('Days left', 'vorwerk-earning-portal'); ?></th><th><?php esc_html_e('Welcome Package', 'vorwerk-earning-portal'); ?></th><th><?php esc_html_e('Status', 'vorwerk-earning-portal'); ?></th></tr></thead>
               <tbody>
-                <template x-for="a in dash.advisors" :key="a.id">
+                <template x-for="a in dash.advisors.filter(a => a.enrolled)" :key="a.id">
                   <tr>
                     <td><button type="button" class="link-button" x-text="a.name" @click="viewerId=String(a.id); loadDashboard()"></button>
                         <span class="muted" x-show="!a.active">(<?php esc_html_e('inactive', 'vorwerk-earning-portal'); ?>)</span></td>
                     <td x-text="a.code"></td>
+                    <td x-text="dash.campaign.name"></td>
                     <td x-text="d(a.enroll_date) || '—'"></td>
                     <td x-text="d(a.window_end_date) || '—'"></td>
                     <td class="num" x-text="a.units"></td>
@@ -201,7 +218,7 @@ defined('ABSPATH') || exit;
                     <td><span class="badge" :class="!a.qualified && 'badge-off'" x-text="a.qualified ? t('qualified_one') : st(a.status || 'not_enrolled')"></span></td>
                   </tr>
                 </template>
-                <tr x-show="!dash.advisors.length"><td colspan="8" class="muted"><?php esc_html_e('No Advisors yet. Use Enroll Advisor.', 'vorwerk-earning-portal'); ?></td></tr>
+                <tr x-show="!dash.advisors.some(a => a.enrolled)"><td colspan="9" class="muted"><?php esc_html_e('No enrolled Advisors in this program yet.', 'vorwerk-earning-portal'); ?></td></tr>
               </tbody>
             </table>
           </div>
@@ -290,26 +307,25 @@ defined('ABSPATH') || exit;
 
     <!-- ===================== add sales (create only) ===================== -->
     <div class="stack" x-show="tab==='sale' && canWrite">
-      <form class="card" x-ref="saleForm" @submit.prevent="reviewSale" x-show="!saleReview">
+      <form class="card" @submit.prevent="reviewSale" x-show="!saleReview">
         <h3><?php esc_html_e('Record TM7 sales', 'vorwerk-earning-portal'); ?></h3>
         <p class="muted"><?php esc_html_e('One serial number is one TM7. You cannot edit after saving.', 'vorwerk-earning-portal'); ?></p>
         <div class="form-row">
           <label class="field"><?php esc_html_e('Invoice Date', 'vorwerk-earning-portal'); ?>*<input class="input" type="date" x-model="sale.invoice_date" :max="today" required></label>
           <label class="field"><?php esc_html_e('Invoice Number', 'vorwerk-earning-portal'); ?>*<input class="input" type="text" x-model="sale.invoice_no" maxlength="50" required></label>
           <label class="field"><?php esc_html_e('Program', 'vorwerk-earning-portal'); ?>*
-            <select class="input" x-model="sale.campaign_id" @change="pickSaleProgram()" required>
-              <option value="">— <?php esc_html_e('choose program', 'vorwerk-earning-portal'); ?> —</option>
-              <template x-for="c in salePrograms" :key="c.id"><option :value="c.id" x-text="c.name"></option></template>
+            <select class="input" x-model="campaignId" @change="changeSaleProgram()" :disabled="busy" required>
+              <template x-for="c in campaigns" :key="c.id"><option :value="String(c.id)" :selected="String(c.id)===campaignId" x-text="c.name"></option></template>
             </select>
           </label>
           <label class="field"><?php esc_html_e('AD name', 'vorwerk-earning-portal'); ?>*
-            <select class="input" x-model="sale.advisor_id" :disabled="!sale.campaign_id" required>
+            <select class="input" x-model="sale.advisor_id" :disabled="!programSellers.length" required>
               <option value="">— <?php esc_html_e('choose Advisor', 'vorwerk-earning-portal'); ?> —</option>
-              <template x-for="a in programSellers" :key="a.id"><option :value="a.advisor_id" x-text="a.advisor.name + ' · ' + d(a.enroll_date) + ' → ' + d(a.window_end_date)"></option></template>
+              <template x-for="a in programSellers" :key="a.id"><option :value="a.advisor_id" :selected="String(a.advisor_id)===String(sale.advisor_id)" x-text="a.advisor.name + ' · ' + d(a.enroll_date) + ' → ' + d(a.window_end_date)"></option></template>
             </select>
           </label>
         </div>
-        <p class="muted" x-show="!sellers.length"><?php esc_html_e('No enrolled Advisors yet.', 'vorwerk-earning-portal'); ?></p>
+        <p class="notice" x-show="!busy && !programSellers.length"><?php esc_html_e('No enrolled Advisors in this program yet.', 'vorwerk-earning-portal'); ?></p>
         <div class="stack">
           <template x-for="(s, i) in sale.serials" :key="i">
             <div class="form-row">
@@ -321,14 +337,14 @@ defined('ABSPATH') || exit;
         </div>
         <label class="field">
           <span><?php esc_html_e('Invoice attachments', 'vorwerk-earning-portal'); ?><span x-show="!isAdmin">*</span> <span class="field-hint"><?php esc_html_e('Invoice photo or PDF · up to 5 files · 20 MB each', 'vorwerk-earning-portal'); ?></span></span>
-          <input class="input" type="file" accept=".pdf,.jpg,.jpeg,.png" multiple :required="!isAdmin" @change="pickSaleFiles">
+          <input class="input" type="file" x-ref="saleFiles" accept=".pdf,.jpg,.jpeg,.png" multiple :required="!isAdmin" @change="pickSaleFiles">
         </label>
         <label class="field" x-show="isAdmin">
           <span><?php esc_html_e('Override reason', 'vorwerk-earning-portal'); ?> <span class="field-hint"><?php esc_html_e('(only if the rules would refuse this)', 'vorwerk-earning-portal'); ?></span></span>
           <input class="input" type="text" x-model="reason" maxlength="255">
         </label>
         <p class="msg-error" x-show="formErr" x-text="formErr" role="alert"></p>
-        <div class="form-row"><button class="button-primary" type="submit" :disabled="busy"><?php esc_html_e('Review', 'vorwerk-earning-portal'); ?></button></div>
+        <div class="form-row"><button class="button-primary" type="submit" :disabled="busy || !programSellers.length"><?php esc_html_e('Review', 'vorwerk-earning-portal'); ?></button></div>
       </form>
 
       <template x-if="saleReview">
@@ -397,6 +413,7 @@ defined('ABSPATH') || exit;
       </div>
       <div class="card">
         <h3><?php esc_html_e('Sales', 'vorwerk-earning-portal'); ?></h3>
+        <p class="muted" x-show="campaign" x-text="campaign && campaign.name"></p>
         <div class="table-wrap">
           <table class="table">
             <thead><tr><th><?php esc_html_e('Invoice date', 'vorwerk-earning-portal'); ?></th><th><?php esc_html_e('Invoice number', 'vorwerk-earning-portal'); ?></th><th><?php esc_html_e('Serial number', 'vorwerk-earning-portal'); ?></th><th><?php esc_html_e('AD name', 'vorwerk-earning-portal'); ?></th><th><?php esc_html_e('Status', 'vorwerk-earning-portal'); ?></th><th><?php esc_html_e('Attachments', 'vorwerk-earning-portal'); ?></th></tr></thead>

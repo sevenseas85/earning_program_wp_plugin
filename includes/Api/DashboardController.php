@@ -101,8 +101,9 @@ final class DashboardController extends BaseController
 
         $engine = new RewardEngine();
         $today  = Util::today();
+        $rules  = Repository::rules($campaign['id'], false);
         $price  = 0.0;
-        foreach (Repository::rules($campaign['id'], false) as $rule) {
+        foreach ($rules as $rule) {
             if ($rule['reward_category'] === 'tm7_device') {
                 $price = (float) $rule['reward_unit_cost_excl_vat'];
             }
@@ -126,10 +127,10 @@ final class DashboardController extends BaseController
                 'advisor'    => $this->public_profile($subject),
                 'enrollment' => $e ? [
                     'enroll_date' => $e['enroll_date'], 'window_end_date' => $e['window_end_date'], 'status' => $e['status'],
-                    'welcome_package_status' => RewardEngine::welcome_status($e, Repository::rules($campaign['id'], false)), 'orientation_completed' => $e['orientation_completed'],
+                    'welcome_package_status' => RewardEngine::welcome_status($e, $rules), 'orientation_completed' => $e['orientation_completed'],
                     'days_left' => $e['status'] === 'inactive' ? 0 : max(0, Util::days_between($today, $e['window_end_date'])),
                 ] : null,
-                'rules' => $foreign ? [] : $engine->advisor_lines($campaign['id'], $subject['id']),
+                'rules' => $foreign ? [] : RewardEngine::evaluate_advisor($e, $sales, $rules, $today),
                 'units' => count(RewardEngine::counted_sales($e, $sales)),
                 'sales' => array_map(static fn($s) => [
                     'id' => $s['id'], 'invoice_date' => $s['invoice_date'], 'invoice_no' => $s['invoice_no'],
@@ -143,15 +144,9 @@ final class DashboardController extends BaseController
             return $this->invalid([__('Choose a studio or an Advisor.', 'vorwerk-earning-portal')]);
         }
 
-        $enrollments = [];
-        foreach (Repository::enrollments($campaign['id'], $studio['id']) as $e) {
-            $enrollments[$e['advisor_id']] = $e;
-        }
-        $sales = [];
-        foreach (Repository::sales($campaign['id'], $studio['id']) as $s) {
-            $sales[$s['advisor_id']][] = $s;
-        }
-        $engine->sync_studio($campaign['id'], $studio['id']);
+        $enrollments = array_column(Repository::enrollments($campaign['id'], $studio['id']), null, 'advisor_id');
+        $sales       = Repository::sales_by_advisor($campaign['id'], $studio['id']);
+        $vouchers    = $engine->sync_studio($campaign['id'], $studio['id']);
         // Every award in this studio: the owner's voucher and the Advisors' rewards.
         $awards = Repository::awards($campaign['id'], $studio['id'], null, 'earned');
         $tm7    = [];
@@ -162,7 +157,6 @@ final class DashboardController extends BaseController
         }
         $rows  = [];
         $units = 0;
-        $rules = Repository::rules($campaign['id'], false);
         foreach (Repository::advisors_of($studio['id']) as $a) {
             $e     = $enrollments[$a['id']] ?? null;
             $count = count(RewardEngine::counted_sales($e, $sales[$a['id']] ?? []));
@@ -182,7 +176,7 @@ final class DashboardController extends BaseController
             'studio'   => ['id' => $studio['id'], 'name' => $studio['full_name']],
             'kpis'     => ['enrolled' => count($enrollments), 'units' => $units, 'qualified' => count($tm7)],
             'advisors' => $rows,
-            'vouchers' => $engine->studio_lines($campaign['id'], $studio['id']),
+            'vouchers' => $vouchers,
             'awards'   => array_map([$this, 'award_public'], $awards),
         ]);
     }

@@ -16,6 +16,7 @@ use Vorwerk\Portal\Support\Util;
 final class Shortcode
 {
     private const DASHBOARD = ['vorwerk_portal', 'vorwerk_dashboard'];
+    public const TAGS       = ['vorwerk_portal', 'vorwerk_dashboard', 'vorwerk_login'];
 
     public static function hooks(): void
     {
@@ -91,7 +92,7 @@ final class Shortcode
         if (!$post) {
             return false;
         }
-        foreach ([...self::DASHBOARD, 'vorwerk_login'] as $tag) {
+        foreach (self::TAGS as $tag) {
             if (has_shortcode((string) $post->post_content, $tag)) {
                 return true;
             }
@@ -132,10 +133,10 @@ final class Shortcode
         // Load after Astra's stylesheet so the scoped portal styles win ties.
         $deps = wp_style_is('astra-theme-css', 'registered') ? ['astra-theme-css'] : [];
         wp_enqueue_style('vw-portal', VW_EP_URL . 'assets/portal.css', $deps, VW_EP_VERSION . '.' . filemtime(VW_EP_DIR . 'assets/portal.css'));
-        wp_enqueue_script('vw-chartjs', 'https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js', [], '4.4.1', true);
+        wp_enqueue_script('vw-chartjs', VW_EP_URL . 'assets/vendor/chart-4.4.1.umd.min.js', [], '4.4.1', true);
         wp_enqueue_script('vw-portal', VW_EP_URL . 'assets/portal.js', ['vw-chartjs'], VW_EP_VERSION . '.' . filemtime(VW_EP_DIR . 'assets/portal.js'), true);
         // Alpine must start after portal.js has registered its component.
-        wp_enqueue_script('vw-alpine', 'https://cdn.jsdelivr.net/npm/alpinejs@3.14.1/dist/cdn.min.js', ['vw-portal'], '3.14.1', true);
+        wp_enqueue_script('vw-alpine', VW_EP_URL . 'assets/vendor/alpine-3.14.1.min.js', ['vw-portal'], '3.14.1', true);
         wp_localize_script('vw-portal', 'VW_PORTAL', [
             'root'     => esc_url_raw(rest_url(Router::NS . '/')),
             'nonce'    => wp_create_nonce('wp_rest'),

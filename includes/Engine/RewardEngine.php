@@ -223,31 +223,20 @@ final class RewardEngine
 
     // ------------------------------------------------------------- DB loaders
 
-    public function advisor_lines(int $campaignId, int $advisorId): array
-    {
-        return self::evaluate_advisor(
-            Repository::enrollment_for($campaignId, $advisorId),
-            Repository::sales($campaignId, null, $advisorId),
-            Repository::rules($campaignId),
-            Util::today()
-        );
-    }
-
     public function studio_lines(int $campaignId, int $studioId): array
     {
-        $byAdvisor = [];
-        foreach (Repository::sales($campaignId, $studioId) as $s) {
-            $byAdvisor[$s['advisor_id']][] = $s;
-        }
-        $recruits = [];
-        foreach (Repository::enrollments($campaignId, $studioId) as $e) {
-            $p = Repository::profile($e['advisor_id']);
+        $sales       = Repository::sales_by_advisor($campaignId, $studioId);
+        $enrollments = Repository::enrollments($campaignId, $studioId);
+        $people      = Repository::profiles_by_id(array_column($enrollments, 'advisor_id'));
+        $recruits    = [];
+        foreach ($enrollments as $e) {
+            $p = $people[$e['advisor_id']] ?? null;
             if (!$p) {
                 continue;
             }
             $recruits[] = [
                 'advisor_id' => $p['id'], 'name' => $p['full_name'], 'active' => $p['status'] === 'active',
-                'enrollment' => $e, 'sales' => $byAdvisor[$p['id']] ?? [],
+                'enrollment' => $e, 'sales' => $sales[$p['id']] ?? [],
             ];
         }
         return self::evaluate_studio($recruits, Repository::rules($campaignId), Util::today());
@@ -266,13 +255,11 @@ final class RewardEngine
     /**
      * Bring one recipient's awards in line with the evaluation.
      * A system cancellation (updated_by NULL) can be restored; an Admin cancellation never is.
+     *
+     * @param array<int, array> $existing the recipient's awards in this program, by rule id
      */
-    private function write_awards(int $campaignId, int $profileId, int $studioId, array $lines): void
+    private function write_awards(int $campaignId, int $profileId, int $studioId, array $lines, array $existing): void
     {
-        $existing = [];
-        foreach (Repository::awards($campaignId, null, $profileId) as $a) {
-            $existing[$a['rule_id']] = $a;
-        }
         foreach ($lines as $line) {
             $row = $existing[$line['rule_id']] ?? null;
             if ($line['achieved']) {
@@ -301,38 +288,52 @@ final class RewardEngine
         }
     }
 
-    public function sync_studio(int $campaignId, int $studioId): void
+    /** Check one enrollment and write the result. An inactive enrollment is frozen: nothing earned or cancelled. */
+    private function settle(array $enrollment, array $sales, array $rules, array $awards): void
     {
-        $this->write_awards($campaignId, $studioId, $studioId, $this->studio_lines($campaignId, $studioId));
+        if ($enrollment['status'] === 'inactive') {
+            return;
+        }
+        $lines = self::evaluate_advisor($enrollment, $sales, $rules, Util::today());
+        $this->refresh_enrollment($enrollment, $lines);
+        $this->write_awards($enrollment['campaign_id'], $enrollment['advisor_id'], $enrollment['studio_id'], $lines, $awards);
     }
 
-    /** Re-check one advisor and the studio above them. An inactive enrollment is frozen: nothing earned or cancelled. */
+    /** @return array[] the studio's reward lines, as evaluated */
+    public function sync_studio(int $campaignId, int $studioId): array
+    {
+        $lines = $this->studio_lines($campaignId, $studioId);
+        $this->write_awards($campaignId, $studioId, $studioId, $lines, Repository::awards_by_recipient($campaignId, $studioId)[$studioId] ?? []);
+        return $lines;
+    }
+
+    /** Re-check one advisor and the studio above them. */
     public function sync_advisor(int $campaignId, int $advisorId): void
     {
         $e = Repository::enrollment_for($campaignId, $advisorId);
         if (!$e) {
             return;
         }
-        if ($e['status'] !== 'inactive') {
-            $lines = $this->advisor_lines($campaignId, $advisorId);
-            $this->refresh_enrollment($e, $lines);
-            $this->write_awards($campaignId, $advisorId, $e['studio_id'], $lines);
-        }
+        $this->settle(
+            $e,
+            Repository::sales($campaignId, null, $advisorId),
+            Repository::rules($campaignId),
+            Repository::awards_by_recipient($campaignId, $advisorId)[$advisorId] ?? []
+        );
         $this->sync_studio($campaignId, $e['studio_id']);
     }
 
+    /** Re-check a whole program: everything is loaded once, then each Advisor and each studio is settled. */
     public function sync_all(int $campaignId): void
     {
-        $studios = [];
-        foreach (Repository::enrollments($campaignId) as $e) {
-            if ($e['status'] !== 'inactive') {
-                $lines = $this->advisor_lines($campaignId, $e['advisor_id']);
-                $this->refresh_enrollment($e, $lines);
-                $this->write_awards($campaignId, $e['advisor_id'], $e['studio_id'], $lines);
-            }
-            $studios[$e['studio_id']] = true;
+        $enrollments = Repository::enrollments($campaignId);
+        $rules       = Repository::rules($campaignId);
+        $sales       = Repository::sales_by_advisor($campaignId);
+        $awards      = Repository::awards_by_recipient($campaignId);
+        foreach ($enrollments as $e) {
+            $this->settle($e, $sales[$e['advisor_id']] ?? [], $rules, $awards[$e['advisor_id']] ?? []);
         }
-        foreach (array_keys($studios) as $studioId) {
+        foreach (array_unique(array_column($enrollments, 'studio_id')) as $studioId) {
             $this->sync_studio($campaignId, $studioId);
         }
     }

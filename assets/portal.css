@@ -123,6 +123,17 @@
 .vw-portal .msg-error { color: var(--color-error); font-size: var(--fs-sm); }
 .vw-portal .msg-ok { color: var(--color-brand-dark); font-size: var(--fs-sm); }
 
+/* ---------- program rules (block editor content) ---------- */
+
+/* The resets above remove text spacing; give it back here. Colours, fonts and buttons come from Astra and the editor. */
+.vw-portal .vw-info > * { margin-block: 0 var(--sp-4); }
+.vw-portal .vw-info > *:last-child { margin-bottom: 0; }
+.vw-portal .vw-info > :is(h1, h2, h3, h4):not(:first-child) { margin-top: var(--sp-5); }
+.vw-portal .vw-info :is(ul, ol) { padding-left: var(--sp-5); }
+.vw-portal .vw-info .wp-block-table { overflow-x: auto; }
+.vw-portal .vw-info .wp-block-table table { width: 100%; border-collapse: collapse; }
+.vw-portal .vw-info .wp-block-table :is(th, td) { border: var(--border) solid var(--color-line); padding: var(--pad-cell); text-align: left; }
+
 /* ---------- signed-in app ---------- */
 
 .vw-portal .app { padding: var(--sp-6) 0 var(--sp-8); }

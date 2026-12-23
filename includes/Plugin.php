@@ -7,6 +7,7 @@ use Vorwerk\Portal\Auth\EmailOtpAuth;
 use Vorwerk\Portal\Data\Repository;
 use Vorwerk\Portal\Database\Schema;
 use Vorwerk\Portal\Engine\RewardEngine;
+use Vorwerk\Portal\Portal\ProgramPage;
 use Vorwerk\Portal\Portal\Shortcode;
 use Vorwerk\Portal\Support\GithubUpdater;
 use Vorwerk\Portal\Support\L10nFallback;
@@ -28,6 +29,7 @@ final class Plugin
         EmailOtpAuth::hooks();
         Router::hooks();
         Shortcode::hooks();
+        ProgramPage::hooks();
         if (is_admin()) {
             AdminPages::hooks();
         }
@@ -89,6 +91,7 @@ final class Plugin
             (new RewardEngine())->sync_all($special);
         }
         Roles::install();
+        ProgramPage::ensure_all();
         update_option('vw_ep_db_version', VW_EP_VERSION);
     }
 

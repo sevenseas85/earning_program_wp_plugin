@@ -8,16 +8,19 @@ use Vorwerk\Portal\Support\Util;
 
 /**
  * Two-step login: password check -> 6-digit emailed OTP -> WordPress session.
- * OTPs live in transients (hashed), 10 min TTL, 60 s resend cooldown, max 5 verify attempts.
+ * OTPs live in transients (hashed), 10 min TTL, 60 s resend cooldown, max 5 verify attempts and 5 resends.
+ * Wrong codes are also counted per account, so signing in again does not buy more guesses.
  */
 final class EmailOtpAuth
 {
     public const TTL          = 600;
     public const RESEND_AFTER = 60;
     public const MAX_ATTEMPTS = 5;
+    public const MAX_RESENDS  = 5;
 
     private const LOGIN_MAX_FAILS = 5;     // per identifier+IP
     private const LOGIN_MAX_IP    = 20;    // per IP
+    private const CODE_MAX_FAILS  = 10;    // wrong codes per account, over all its sign-ins
     private const LOGIN_WINDOW    = 900;   // 15 min
 
     private static bool $internal = false;
@@ -75,7 +78,7 @@ final class EmailOtpAuth
             return new \WP_Error('vw_invalid', __('Enter your email/username and password.', 'vorwerk-earning-portal'), ['status' => 400]);
         }
         if ((int) get_transient($idKey) >= self::LOGIN_MAX_FAILS || (int) get_transient($ipKey) >= self::LOGIN_MAX_IP) {
-            return new \WP_Error('vw_rate_limited', __('Too many attempts. Please try again in 15 minutes.', 'vorwerk-earning-portal'), ['status' => 429]);
+            return self::rate_limited();
         }
 
         self::$internal = true;
@@ -92,6 +95,9 @@ final class EmailOtpAuth
         }
 
         delete_transient($idKey);
+        if (self::codes_blocked($user->ID)) {
+            return self::rate_limited();
+        }
 
         $token = bin2hex(random_bytes(32));
         $otp   = self::new_code();
@@ -99,6 +105,7 @@ final class EmailOtpAuth
             'user_id'    => $user->ID,
             'hash'       => wp_hash($otp),
             'attempts'   => 0,
+            'resends'    => 0,
             'expires'    => time() + self::TTL,
             'resend_at'  => time() + self::RESEND_AFTER,
         ]);
@@ -130,7 +137,14 @@ final class EmailOtpAuth
         if (!$user) {
             return new \WP_Error('vw_invalid', __('Verification expired. Please sign in again.', 'vorwerk-earning-portal'), ['status' => 401]);
         }
+        if (self::codes_blocked($user->ID)) {
+            return self::rate_limited();
+        }
+        if (($data['resends'] ?? 0) >= self::MAX_RESENDS) {
+            return new \WP_Error('vw_resend_limit', __('Too many codes requested. Please sign in again.', 'vorwerk-earning-portal'), ['status' => 429]);
+        }
         $otp = self::new_code();
+        $data['resends']   = ($data['resends'] ?? 0) + 1;
         $data['hash']      = wp_hash($otp);
         $data['attempts']  = 0;
         $data['expires']   = time() + self::TTL;
@@ -157,8 +171,14 @@ final class EmailOtpAuth
             return new \WP_Error('vw_locked', __('Too many incorrect codes. Please sign in again.', 'vorwerk-earning-portal'), ['status' => 429]);
         }
 
+        if (self::codes_blocked($data['user_id'])) {
+            delete_transient(self::key($token));
+            return self::rate_limited();
+        }
+
         $code = preg_replace('/\D/', '', $code);
         if (!hash_equals($data['hash'], wp_hash($code))) {
+            self::bump(self::fails_key($data['user_id']));
             $data['attempts']++;
             if ($data['attempts'] >= self::MAX_ATTEMPTS) {
                 delete_transient(self::key($token));
@@ -170,6 +190,7 @@ final class EmailOtpAuth
         }
 
         delete_transient(self::key($token)); // single use
+        delete_transient(self::fails_key($data['user_id']));
 
         $user    = get_userdata($data['user_id']);
         $role    = $user ? self::portal_role($user) : null;
@@ -177,15 +198,7 @@ final class EmailOtpAuth
             return new \WP_Error('vw_invalid', __('Invalid credentials or inactive account.', 'vorwerk-earning-portal'), ['status' => 401]);
         }
 
-        // Make the freshly issued cookie visible to this request so the REST nonce matches the new session.
-        $capture = static function ($cookie): void {
-            $_COOKIE[LOGGED_IN_COOKIE] = $cookie;
-        };
-        add_action('set_logged_in_cookie', $capture);
-        wp_set_current_user($user->ID);
-        wp_set_auth_cookie($user->ID, false);
-        remove_action('set_logged_in_cookie', $capture);
-        wp_set_current_user($user->ID);
+        self::start_session($user);
         do_action('wp_login', $user->user_login, $user);
 
         Audit::log('login', 'wp_users', $user->ID, null, ['role' => $role], $user->ID);
@@ -195,6 +208,19 @@ final class EmailOtpAuth
             'redirect' => Util::portal_url(),
             'role'     => $role,
         ];
+    }
+
+    /** Sign the user in and make the new cookie count for this request, so a REST nonce made now fits the new session. */
+    public static function start_session(\WP_User $user): void
+    {
+        $capture = static function ($cookie): void {
+            $_COOKIE[LOGGED_IN_COOKIE] = $cookie;
+        };
+        add_action('set_logged_in_cookie', $capture);
+        wp_set_current_user($user->ID);
+        wp_set_auth_cookie($user->ID, false);
+        remove_action('set_logged_in_cookie', $capture);
+        wp_set_current_user($user->ID);
     }
 
     // --------------------------------------------------------------- helpers
@@ -207,6 +233,22 @@ final class EmailOtpAuth
     private static function key(string $token): string
     {
         return 'vw_otp_' . hash('sha256', $token);
+    }
+
+    private static function fails_key(int $userId): string
+    {
+        return 'vw_otpf_' . $userId;
+    }
+
+    /** True after too many wrong codes for this account in the last 15 minutes. */
+    private static function codes_blocked(int $userId): bool
+    {
+        return (int) get_transient(self::fails_key($userId)) >= self::CODE_MAX_FAILS;
+    }
+
+    private static function rate_limited(): \WP_Error
+    {
+        return new \WP_Error('vw_rate_limited', __('Too many attempts. Please try again in 15 minutes.', 'vorwerk-earning-portal'), ['status' => 429]);
     }
 
     private static function store(string $token, array $data): void

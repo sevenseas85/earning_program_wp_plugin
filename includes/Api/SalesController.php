@@ -55,15 +55,19 @@ final class SalesController extends BaseController
         return ($me && $advisor && $advisor['role_type'] === 'vw_advisor' && $advisor['parent_studio_id'] === $me['id']) ? true : $this->auth_error();
     }
 
-    private function present(array $s, array &$names, ?array $files = null): array
+    /** @param array[] $sales sales of one program */
+    private function present_all(int $campaignId, array $sales): array
     {
-        $enrollment = Repository::enrollment_for($s['campaign_id'], $s['advisor_id']);
-        $names[$s['advisor_id']] ??= Repository::profile($s['advisor_id'])['full_name'] ?? '';
-        return [
-            'id' => $s['id'], 'advisor_id' => $s['advisor_id'], 'advisor_name' => $names[$s['advisor_id']], 'studio_id' => $s['studio_id'],
+        $files       = $this->files_for($sales);
+        $people      = Repository::profiles_by_id(array_column($sales, 'advisor_id'));
+        $enrollments = $sales ? Repository::enrollments_by_advisor($campaignId) : [];
+        return array_map(static fn($s) => [
+            'id' => $s['id'], 'advisor_id' => $s['advisor_id'], 'advisor_name' => $people[$s['advisor_id']]['full_name'] ?? '', 'studio_id' => $s['studio_id'],
             'invoice_date' => $s['invoice_date'], 'invoice_no' => $s['invoice_no'], 'serial_no' => $s['serial_no'],
-            'status' => $s['status'], 'counted' => RewardEngine::counts($enrollment, $s), 'notes' => $s['notes'], 'created_at' => $s['created_at'],
-        ] + ($files === null ? [] : ['attachments' => array_map(static fn($a) => ['id' => $a['id'], 'name' => $a['original_name']], $files)]);
+            'status' => $s['status'], 'counted' => RewardEngine::counts($enrollments[$s['advisor_id']] ?? null, $s), 'notes' => $s['notes'], 'created_at' => $s['created_at'],
+        ] + ($files[$s['id']] === null ? [] : [
+            'attachments' => array_map(static fn($a) => ['id' => $a['id'], 'name' => $a['original_name']], $files[$s['id']]),
+        ]), $sales);
     }
 
     /** Attachments of the listed sales, keyed by sale id; null for a sale whose files the user may not see. */
@@ -71,11 +75,11 @@ final class SalesController extends BaseController
     {
         $all   = $this->sees_all();
         $mine  = $all ? 0 : (int) ($this->owner()['id'] ?? 0);
-        $ids   = array_column(array_filter($sales, static fn($s) => $all || ($mine && $s['studio_id'] === $mine)), 'id');
-        $files = Repository::sale_attachments($ids);
-        $out   = [];
-        foreach ($sales as $s) {
-            $out[$s['id']] = in_array($s['id'], $ids, true) ? ($files[$s['id']] ?? []) : null;
+        $seen  = array_filter($sales, static fn($s) => $all || ($mine && $s['studio_id'] === $mine));
+        $files = Repository::sale_attachments(array_column($seen, 'id'));
+        $out   = array_fill_keys(array_column($sales, 'id'), null);
+        foreach ($seen as $s) {
+            $out[$s['id']] = $files[$s['id']] ?? [];
         }
         return $out;
     }
@@ -100,14 +104,7 @@ final class SalesController extends BaseController
                 $advisor = $me['id'];
             }
         }
-        $names = [];
-        $out   = [];
-        $sales = Repository::sales($campaign['id'], $studio, $advisor);
-        $files = $this->files_for($sales);
-        foreach ($sales as $s) {
-            $out[] = $this->present($s, $names, $files[$s['id']]);
-        }
-        return rest_ensure_response($out);
+        return rest_ensure_response($this->present_all($campaign['id'], Repository::sales($campaign['id'], $studio, $advisor)));
     }
 
     private static function serial($value): string
@@ -337,8 +334,6 @@ final class SalesController extends BaseController
                 $engine->sync_advisor($s['campaign_id'], $data['advisor_id']);
             }
         }
-        $names = [];
-        $sale  = Repository::sale($s['id']);
-        return rest_ensure_response($this->present($sale, $names, $this->files_for([$sale])[$sale['id']]));
+        return rest_ensure_response($this->present_all($s['campaign_id'], [Repository::sale($s['id'])])[0]);
     }
 }

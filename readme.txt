@@ -3,7 +3,7 @@ Tags: earning, rewards, sales, enrollment
 Requires at least: 5.8
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 2.11.1
+Stable tag: 2.12.0
 License: GPLv2 or later
 
 Studio Owner / Advisor Earning Programs (TM7): enrollment, serial-number sales, rewards, email-OTP login.
@@ -23,6 +23,28 @@ Requirements: WordPress 5.8+, PHP 7.4+, MySQL 5.6.5+ or MariaDB 10.0+ (InnoDB).
 Later versions appear under Dashboard → Updates like any other plugin, and the auto-update toggle works.
 
 == Changelog ==
+
+= 2.12.0 =
+* Portal: new tab "Thể lệ chương trình" with the rules and conditions of the selected program, for signed-in users only.
+* Vorwerk Earning → Program pages: one page per program, edited in the block editor. The first text is a draft made from the program's dates and active rules; it is shown after you publish it.
+* The Vorwerk Admin role can edit the program pages and upload images (Media Library).
+
+= 2.11.3 =
+* Add sales: Program is always the program selected in the portal. Changing it in the form also changes the Dashboard and Records.
+* A program without enrolled Advisors stays selected and the form says so; it no longer goes blank or moves to another program.
+* Dashboard, Advisors list: shows only Advisors enrolled in the selected program, with a new Program column.
+* Faster lists, Dashboard, CSV reports and nightly reward check: data is loaded in batches instead of row by row. Results are unchanged.
+* Campaign & Rules: the active / inactive label shows what is saved, with a reminder when a change has not been saved yet.
+* Notifications: the language is always restored, also when sending fails.
+* Sign-in: at most 5 new codes per sign-in, and 10 wrong codes for one account block it for 15 minutes.
+* Users & Hierarchy: saving a user (including moving an Advisor to another Studio) is all or nothing.
+* Alpine.js and Chart.js are included in the plugin; the portal no longer loads scripts from other servers.
+
+= 2.11.2 =
+* Sales figures now follow the program: after saving a sale, the Dashboard and Records show the program the sale was recorded in.
+* Add sales starts with the program chosen on the Dashboard (it can still be changed in the form).
+* Changing the program clears the previous program's figures at once, and a slow reply can no longer show figures of another program.
+* The program name is shown under "TM7 sold" and above the Sales list.
 
 = 2.11.1 =
 * QUÀ TẶNG ĐẶC BIỆT THÁNG 1 2027: the window end of existing enrollments is recalculated so it never passes the program end (31/01/2027). No other program changes.

@@ -3,6 +3,7 @@ namespace Vorwerk\Portal\Admin;
 
 use Vorwerk\Portal\Api\Router;
 use Vorwerk\Portal\Data\Repository;
+use Vorwerk\Portal\Portal\ProgramPage;
 use Vorwerk\Portal\Support\PrivateFiles;
 use Vorwerk\Portal\Support\Util;
 
@@ -23,6 +24,7 @@ final class AdminPages
     public static function hooks(): void
     {
         add_action('admin_menu', [self::class, 'menu']);
+        add_filter('parent_file', [self::class, 'highlight']);
         add_action('admin_enqueue_scripts', [self::class, 'assets']);
         add_action('admin_notices', [self::class, 'storage_notice']);
         ConfigTransfer::hooks();
@@ -45,6 +47,18 @@ final class AdminPages
         foreach (self::SCREENS as $slug => [, $title, $cap]) {
             add_submenu_page('vw-earning', $title, $title, $cap, $slug, [self::class, 'render']);
         }
+        add_submenu_page('vw-earning', 'Program pages', 'Program pages', 'vw_manage', 'edit.php?post_type=' . ProgramPage::TYPE, '', 1);
+    }
+
+    /** Keep the Vorwerk Earning menu open while a program page is edited. */
+    public static function highlight($parent)
+    {
+        global $submenu_file, $typenow;
+        if ($typenow === ProgramPage::TYPE) {
+            $submenu_file = 'edit.php?post_type=' . ProgramPage::TYPE;
+            return 'vw-earning';
+        }
+        return $parent;
     }
 
     public static function assets(): void
@@ -55,7 +69,7 @@ final class AdminPages
         }
         wp_enqueue_style('vw-admin', VW_EP_URL . 'assets/admin.css', [], VW_EP_VERSION . '.' . filemtime(VW_EP_DIR . 'assets/admin.css'));
         wp_enqueue_script('vw-admin', VW_EP_URL . 'assets/admin.js', [], VW_EP_VERSION . '.' . filemtime(VW_EP_DIR . 'assets/admin.js'), true);
-        wp_enqueue_script('vw-alpine', 'https://cdn.jsdelivr.net/npm/alpinejs@3.14.1/dist/cdn.min.js', ['vw-admin'], '3.14.1', true);
+        wp_enqueue_script('vw-alpine', VW_EP_URL . 'assets/vendor/alpine-3.14.1.min.js', ['vw-admin'], '3.14.1', true);
         wp_localize_script('vw-admin', 'VW_ADMIN', [
             'root'  => esc_url_raw(rest_url(Router::NS . '/')),
             'nonce' => wp_create_nonce('wp_rest'),

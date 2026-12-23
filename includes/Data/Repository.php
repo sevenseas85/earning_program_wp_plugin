@@ -58,6 +58,27 @@ final class Repository
         return [implode(' AND ', $where), $args];
     }
 
+    /** Rows of a table whose $column is one of $ids: one query for a whole list instead of one per row. */
+    private static function rows_in(string $table, string $column, array $ids, string $order = 'id'): array
+    {
+        $ids = array_values(array_unique(array_filter(array_map('intval', $ids))));
+        if (!$ids) {
+            return [];
+        }
+        $in = implode(',', array_fill(0, count($ids), '%d'));
+        return self::rows('SELECT * FROM ' . self::t($table) . " WHERE {$column} IN ({$in}) ORDER BY {$order}", $ids);
+    }
+
+    /** @return array<int, array[]> rows grouped by one of their columns */
+    private static function group(array $rows, string $column): array
+    {
+        $out = [];
+        foreach ($rows as $row) {
+            $out[$row[$column]][] = $row;
+        }
+        return $out;
+    }
+
     /** Returns the new id, or 0 when the insert failed (for example a unique key collision). */
     public static function insert(string $table, array $data): int
     {
@@ -106,6 +127,12 @@ final class Repository
     public static function profile(int $id): ?array
     {
         return self::row('SELECT * FROM ' . self::t('profiles') . ' WHERE id = %d', [$id]);
+    }
+
+    /** @return array<int, array> profile id => row */
+    public static function profiles_by_id(array $ids): array
+    {
+        return array_column(self::rows_in('profiles', 'id', $ids), null, 'id');
     }
 
     public static function profile_by_user(int $userId): ?array
@@ -233,10 +260,16 @@ final class Repository
         return self::rows('SELECT * FROM ' . self::t('campaign_enrollments') . " WHERE {$where} ORDER BY enroll_date DESC, id DESC", $args);
     }
 
-    /** The newest enrollment, in any program, that has not been set inactive. */
-    public static function live_enrollment(int $advisorId, int $exceptId = 0): ?array
+    /** @return array<int, array> advisor id => their enrollment in this program */
+    public static function enrollments_by_advisor(int $campaignId): array
     {
-        return self::row('SELECT * FROM ' . self::t('campaign_enrollments') . " WHERE advisor_id = %d AND status <> 'inactive' AND id <> %d ORDER BY id DESC LIMIT 1", [$advisorId, $exceptId]);
+        return array_column(self::enrollments($campaignId), null, 'advisor_id');
+    }
+
+    /** The newest enrollment, in any program, that has not been set inactive. */
+    public static function live_enrollment(int $advisorId): ?array
+    {
+        return self::row('SELECT * FROM ' . self::t('campaign_enrollments') . " WHERE advisor_id = %d AND status <> 'inactive' ORDER BY id DESC LIMIT 1", [$advisorId]);
     }
 
     /** Every enrollment of an Advisor that is not inactive, newest first (an Advisor may be in several programs). */
@@ -272,7 +305,13 @@ final class Repository
 
     public static function attachments(int $enrollmentId): array
     {
-        return self::rows('SELECT * FROM ' . self::t('enrollment_attachments') . ' WHERE enrollment_id = %d ORDER BY id', [$enrollmentId]);
+        return self::enrollment_attachments([$enrollmentId])[$enrollmentId] ?? [];
+    }
+
+    /** @return array<int, array[]> enrollment id => attachment rows */
+    public static function enrollment_attachments(array $enrollmentIds): array
+    {
+        return self::group(self::rows_in('enrollment_attachments', 'enrollment_id', $enrollmentIds), 'enrollment_id');
     }
 
     public static function attachment(int $id): ?array
@@ -285,16 +324,7 @@ final class Repository
     /** @return array<int, array[]> sale_id => attachment rows */
     public static function sale_attachments(array $saleIds): array
     {
-        $saleIds = array_values(array_unique(array_map('intval', $saleIds)));
-        if (!$saleIds) {
-            return [];
-        }
-        $out = [];
-        $rows = self::rows('SELECT * FROM ' . self::t('sale_attachments') . ' WHERE sale_id IN (' . implode(',', array_fill(0, count($saleIds), '%d')) . ') ORDER BY id', $saleIds);
-        foreach ($rows as $row) {
-            $out[$row['sale_id']][] = $row;
-        }
-        return $out;
+        return self::group(self::rows_in('sale_attachments', 'sale_id', $saleIds), 'sale_id');
     }
 
     public static function sale_attachment(int $id): ?array
@@ -313,6 +343,17 @@ final class Repository
         return self::rows('SELECT * FROM ' . self::t('sales_ledger') . " WHERE {$where} ORDER BY invoice_date DESC, id DESC LIMIT 5000", $args);
     }
 
+    /**
+     * Every sale of a program (or of one studio in it) grouped by Advisor. No row limit: rewards are counted from it.
+     *
+     * @return array<int, array[]> advisor id => sales, newest first
+     */
+    public static function sales_by_advisor(int $campaignId, ?int $studioId = null): array
+    {
+        [$where, $args] = self::where(['campaign_id' => $campaignId, 'studio_id' => $studioId]);
+        return self::group(self::rows('SELECT * FROM ' . self::t('sales_ledger') . " WHERE {$where} ORDER BY invoice_date DESC, id DESC", $args), 'advisor_id');
+    }
+
     /** A serial is unique within one program; the same device may be recorded once in each program. */
     public static function serial_exists(int $campaignId, string $serial, int $exceptSale = 0): bool
     {
@@ -324,6 +365,17 @@ final class Repository
     public static function award(int $id): ?array
     {
         return self::row('SELECT * FROM ' . self::t('reward_awards') . ' WHERE id = %d', [$id]);
+    }
+
+    /** @return array<int, array<int, array>> recipient id => rule id => award row (without names or labels, no row limit) */
+    public static function awards_by_recipient(int $campaignId, ?int $recipientId = null): array
+    {
+        [$where, $args] = self::where(['campaign_id' => $campaignId, 'recipient_profile_id' => $recipientId]);
+        $out = [];
+        foreach (self::rows('SELECT * FROM ' . self::t('reward_awards') . " WHERE {$where}", $args) as $a) {
+            $out[$a['recipient_profile_id']][$a['rule_id']] = $a;
+        }
+        return $out;
     }
 
     /** Keeps the Welcome Package reward in step with the enrollment's pending / sent status. */

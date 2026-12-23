@@ -15,11 +15,16 @@ final class Roles
 
     public static function install(): void
     {
-        add_role('vw_admin', 'Vorwerk Admin', ['read' => true, 'vw_manage' => true]);
+        add_role('vw_admin', 'Vorwerk Admin', ['read' => true, 'vw_manage' => true, 'upload_files' => true]);
         add_role('vw_studio_owner', 'Vorwerk Studio Owner', ['read' => true, 'vw_portal' => true, 'vw_studio_manage' => true]);
         add_role('vw_advisor', 'Vorwerk Advisor', ['read' => true, 'vw_portal' => true]);
         add_role('vw_sale_admin', 'Vorwerk Sale Admin', ['read' => true, 'vw_view_all' => true, 'vw_export' => true]);
 
+        // Images for the program pages; add_role() leaves a role that already exists as it was.
+        $vorwerk = get_role('vw_admin');
+        if ($vorwerk) {
+            $vorwerk->add_cap('upload_files');
+        }
         $admin = get_role('administrator');
         if ($admin) {
             $admin->add_cap('vw_manage');
