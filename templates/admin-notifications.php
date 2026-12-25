@@ -20,9 +20,17 @@ defined('ABSPATH') || exit;
             <h2 x-text="ev.label"></h2>
             <p><label><input type="checkbox" x-model="settings[ev.key].email"> Send an email</label></p>
             <div class="vw-grid">
-              <label>Send to <small>(one address per line, up to 20)</small>
+              <label>Send to <small>(one per line, up to 20 addresses)</small>
                 <textarea rows="3" x-model="settings[ev.key].recipients" :required="settings[ev.key].email"></textarea>
               </label>
+              <div class="vw-wide">
+                <p x-show="!ro">
+                  <button type="button" class="button" :disabled="sendsTo(ev.key, '{studio_email}')" @click="addPerson(ev.key, '{studio_email}')">+ {studio_email}</button>
+                  <button type="button" class="button" :disabled="sendsTo(ev.key, '{advisor_email}')" @click="addPerson(ev.key, '{advisor_email}')">+ {advisor_email}</button>
+                </p>
+                <p class="description"><code>{studio_email}</code> sends to the Advisor’s own Studio, <code>{advisor_email}</code> to that Advisor. Other Studios and Advisors get nothing. Everyone gets a separate email.</p>
+                <p class="description" x-show="(sendsTo(ev.key, '{studio_email}') || sendsTo(ev.key, '{advisor_email}')) && settings[ev.key].body.includes('{admin_url}')">The message contains <code>{admin_url}</code>, which Studios and Advisors cannot open. Use <code>{portal_url}</code> for a link that works for them.</p>
+              </div>
               <label class="vw-wide">Subject<input type="text" x-model="settings[ev.key].subject" maxlength="200" required></label>
               <label class="vw-wide">Message <small>(plain text)</small>
                 <textarea rows="8" x-model="settings[ev.key].body" maxlength="5000" required></textarea>
@@ -34,7 +42,7 @@ defined('ABSPATH') || exit;
               </template>
             </p>
             <p x-show="!ro"><button type="button" class="button" @click="test(ev.key)" :disabled="busy">Send test email</button>
-              <span class="description">Uses the text above (even unsaved) with sample values, sent to the addresses above.</span></p>
+              <span class="description">Uses the text above (even unsaved) with sample values, sent to the fixed addresses above, or to you if there are none. Studios and Advisors never get test emails.</span></p>
           </div>
         </template>
         <p x-show="!ro"><button class="button button-primary" :disabled="busy">Save notification settings</button></p>

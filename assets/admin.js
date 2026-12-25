@@ -329,6 +329,9 @@
       get pages() { return Math.max(1, Math.ceil(this.total / this.perPage)); },
       go(p) { this.page = Math.min(this.pages, Math.max(1, p)); return this.run(() => this.loadLog()); },
       labelOf(key) { const e = this.events.find((x) => x.key === key); return e ? e.label : key; },
+      /** "Send to" holds {studio_email} / {advisor_email}: that person gets a copy. */
+      sendsTo(key, code) { return this.settings[key].recipients.toLowerCase().includes(code); },
+      addPerson(key, code) { const s = this.settings[key]; s.recipients = (code + '\n' + s.recipients).trim(); },
       save() {
         return this.run(async () => {
           const d = await api('PUT', 'admin/notify', { settings: this.settings });

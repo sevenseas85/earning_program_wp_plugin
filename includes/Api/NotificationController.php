@@ -100,6 +100,9 @@ final class NotificationController extends BaseController
         $to    = Notifier::parse_recipients($cfg['recipients']);
         $label = Notifier::LABELS[$event] . ':';
         $own   = array_filter($errors, static fn($e) => strpos($e, $label) === 0 && strpos($e, 'switch the email off') === false);
+        if (!$to && Notifier::people($cfg['recipients'])) {
+            $to = array_filter([(string) wp_get_current_user()->user_email]); // a test never goes to a real Studio or Advisor
+        }
         if (!$to) {
             $own[] = 'Add at least one recipient.';
         }

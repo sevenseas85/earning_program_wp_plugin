@@ -3,7 +3,7 @@ Tags: earning, rewards, sales, enrollment
 Requires at least: 5.8
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 2.13.0
+Stable tag: 2.14.0
 License: GPLv2 or later
 
 Studio Owner / Advisor Earning Programs (TM7): enrollment, serial-number sales, rewards, email-OTP login.
@@ -23,6 +23,10 @@ Requirements: WordPress 5.8+, PHP 7.4+, MySQL 5.6.5+ or MariaDB 10.0+ (InnoDB).
 Later versions appear under Dashboard → Updates like any other plugin, and the auto-update toggle works.
 
 == Changelog ==
+
+= 2.14.0 =
+* Notifications: add {studio_email} and / or {advisor_email} to "Send to", per template. Each new enrollment or reward is then also emailed to the Advisor's own Studio and / or to that Advisor, as separate emails. Both also work in the subject and message.
+* Test emails never go to a Studio or an Advisor.
 
 = 2.13.0 =
 * Sign-in: "Quên mật khẩu?" lets portal users set a new password with a 6-digit code sent by email. They are signed in afterwards, and their other devices are signed out.

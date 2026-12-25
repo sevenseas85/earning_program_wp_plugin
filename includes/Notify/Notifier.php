@@ -10,6 +10,7 @@ use Vorwerk\Portal\Support\Util;
  *
  * Every event becomes one row in wp_vw_notifications (the portal's notification feed) and, when
  * switched on under Vorwerk Earning -> Notifications, one email to the configured addresses.
+ * {studio_email} and {advisor_email} in "Send to" add the Studio and the Advisor of that event, each with their own copy.
  * Text is rendered in the site language (Vietnamese) whoever triggers it. A mail failure is
  * recorded on the row and never undoes the enrollment or award.
  */
@@ -21,6 +22,11 @@ final class Notifier
     public const EVENTS     = [self::ENROLLMENT, self::REWARD];
     /** wp-admin names of the events. */
     public const LABELS     = [self::ENROLLMENT => 'New enrollment', self::REWARD => 'Reward earned'];
+
+    /** In "Send to": the Studio / Advisor the event is about. In the text: their email address. */
+    public const STUDIO_EMAIL  = '{studio_email}';
+    public const ADVISOR_EMAIL = '{advisor_email}';
+    private const PEOPLE       = [self::STUDIO_EMAIL, self::ADVISOR_EMAIL];
 
     private const MAX_RECIPIENTS = 20;
 
@@ -35,6 +41,8 @@ final class Notifier
         $common = [
             '{campaign}'    => 'Program name',
             '{studio_name}' => 'Studio (owner) name',
+            self::STUDIO_EMAIL => 'Studio (owner) email; also works in "Send to"',
+            self::ADVISOR_EMAIL => 'Advisor email; also works in "Send to"',
             '{site_name}'   => 'Site name',
             '{portal_url}'  => 'Portal link',
             '{admin_url}'   => 'Link to the wp-admin screen',
@@ -43,7 +51,6 @@ final class Notifier
             self::ENROLLMENT => [
                 '{advisor_name}'    => 'Advisor name',
                 '{advisor_code}'    => 'Advisor code',
-                '{advisor_email}'   => 'Advisor email',
                 '{advisor_phone}'   => 'Advisor phone',
                 '{enroll_date}'     => 'Enroll date (dd/mm/yyyy)',
                 '{window_end_date}' => 'End of the sales window',
@@ -122,6 +129,7 @@ final class Notifier
             $in      = isset($input[$event]) && is_array($input[$event]) ? $input[$event] : [];
             $email   = !empty($in['email']);
             $list    = self::parse_recipients((string) ($in['recipients'] ?? ''), $bad);
+            $people  = self::people((string) ($in['recipients'] ?? ''));
             $subject = trim(sanitize_text_field((string) ($in['subject'] ?? '')));
             $body    = trim(sanitize_textarea_field((string) ($in['body'] ?? '')));
             if ($bad) {
@@ -130,25 +138,39 @@ final class Notifier
             if (count($list) > self::MAX_RECIPIENTS) {
                 $errors[] = $names[$event] . ': at most ' . self::MAX_RECIPIENTS . ' recipients.';
             }
-            if ($email && !$list && !$bad) {
+            if ($email && !$list && !$people && !$bad) {
                 $errors[] = $names[$event] . ': add at least one recipient, or switch the email off.';
             }
             if ($subject === '' || $body === '') {
                 $errors[] = $names[$event] . ': subject and message are required.';
             }
             $clean[$event] = [
-                'email' => $email, 'recipients' => implode("\n", $list),
+                'email' => $email, 'recipients' => implode("\n", array_merge($people, $list)),
                 'subject' => mb_substr($subject, 0, 200), 'body' => mb_substr($body, 0, 5000),
             ];
         }
         return [$clean, $errors];
     }
 
-    /** "a@x.vn, b@y.vn" or one per line -> unique valid addresses; invalid ones go to $bad. */
+    /** The people placeholders used in a "Send to" text. @return string[] */
+    public static function people(string $recipients): array
+    {
+        return array_values(array_filter(self::PEOPLE, static fn($p) => stripos($recipients, $p) !== false));
+    }
+
+    /** An active member's address, else ''. */
+    private static function member_email(array $profile): string
+    {
+        $email = (string) ($profile['email'] ?? '');
+        return ($profile['status'] ?? '') === 'active' && is_email($email) ? $email : '';
+    }
+
+    /** "a@x.vn, b@y.vn" or one per line -> unique valid fixed addresses; invalid ones go to $bad. People placeholders are left out. */
     public static function parse_recipients(string $raw, ?array &$bad = null): array
     {
         $bad  = [];
         $list = [];
+        $raw  = str_ireplace(self::PEOPLE, ' ', $raw);
         foreach (preg_split('/[\s,;]+/', $raw, -1, PREG_SPLIT_NO_EMPTY) ?: [] as $item) {
             $email = sanitize_email($item);
             if ($email !== '' && is_email($email)) {
@@ -199,7 +221,7 @@ final class Notifier
             'body'  => sprintf(__('%1$s was enrolled in %2$s on %3$s by studio %4$s.', 'vorwerk-earning-portal'),
                 $vars['{advisor_name}'], $vars['{campaign}'], $vars['{enroll_date}'], $vars['{studio_name}']),
         ];
-        self::dispatch(self::ENROLLMENT, $e['id'], $vars, $feed, [
+        self::dispatch(self::ENROLLMENT, $e['id'], $vars, $feed, [self::STUDIO_EMAIL => $studio, self::ADVISOR_EMAIL => $advisor], [
             'campaign_id' => $e['campaign_id'], 'studio_id' => $e['studio_id'], 'profile_id' => $e['advisor_id'],
         ]);
     }
@@ -237,11 +259,13 @@ final class Notifier
         }
         $recipient = Repository::profile($a['recipient_profile_id']) ?: [];
         $studio    = Repository::profile($a['studio_id']) ?: [];
+        $advisor   = ($recipient['role_type'] ?? '') === 'vw_advisor' ? $recipient : []; // a Studio Owner's own reward has no Advisor
         $rule      = Repository::rule($a['rule_id']) ?: [];
         $campaign  = Repository::campaign($a['campaign_id']) ?: [];
         $reward    = (string) ($a['reward_item_name'] ?: ($rule['rule_label'] ?? ''));
         $vars      = [
             '{recipient_name}' => (string) ($recipient['full_name'] ?? ''),
+            '{advisor_email}'  => (string) ($advisor['email'] ?? ''),
             '{recipient_code}' => (string) ($recipient['advisor_code'] ?? ''),
             '{recipient_role}' => ($recipient['role_type'] ?? '') === 'vw_studio_owner'
                 ? __('Studio Owner', 'vorwerk-earning-portal') : __('Advisor', 'vorwerk-earning-portal'),
@@ -257,7 +281,7 @@ final class Notifier
             'body'  => sprintf(__('%1$s earned %2$s in %3$s on %4$s.', 'vorwerk-earning-portal'),
                 $vars['{recipient_name}'], $reward, $vars['{campaign}'], $vars['{earned_date}']),
         ];
-        self::dispatch(self::REWARD, $a['id'], $vars, $feed, [
+        self::dispatch(self::REWARD, $a['id'], $vars, $feed, [self::STUDIO_EMAIL => $studio, self::ADVISOR_EMAIL => $advisor], [
             'campaign_id' => $a['campaign_id'], 'studio_id' => $a['studio_id'], 'profile_id' => $a['recipient_profile_id'],
         ]);
     }
@@ -267,36 +291,52 @@ final class Notifier
         return [
             '{campaign}'    => (string) ($campaign['campaign_name'] ?? ''),
             '{studio_name}' => (string) ($studio['full_name'] ?? ''),
+            self::STUDIO_EMAIL => (string) ($studio['email'] ?? ''),
             '{site_name}'   => wp_specialchars_decode((string) get_bloginfo('name'), ENT_QUOTES),
             '{portal_url}'  => Util::portal_url(),
         ];
     }
 
-    /** One feed row per event and record (the unique key stops repeats), then the email. */
-    private static function dispatch(string $event, int $recordId, array $vars, array $feed, array $scope): void
+    /** One feed row per event and record (the unique key stops repeats), then the email(s). */
+    private static function dispatch(string $event, int $recordId, array $vars, array $feed, array $members, array $scope): void
     {
         global $wpdb;
         $cfg  = self::settings()[$event];
         $to   = $cfg['email'] ? self::parse_recipients($cfg['recipients']) : [];
+        // The Studio and the Advisor each get their own copy, so nobody sees the other addresses.
+        $mails = $to ? [$to] : [];
+        $seen  = array_map('strtolower', $to);
+        foreach ($cfg['email'] ? self::people($cfg['recipients']) : [] as $who) {
+            $own = self::member_email($members[$who]);
+            if ($own !== '' && !in_array(strtolower($own), $seen, true)) {
+                $mails[] = [$own];
+                $seen[]  = strtolower($own);
+            }
+        }
+        $all  = array_merge([], ...$mails);
         $rows = $wpdb->query($wpdb->prepare(
             'INSERT IGNORE INTO ' . Repository::t('notifications') . ' (event, campaign_id, studio_id, profile_id, record_id, title, body, email_status, email_to, created_at)
              VALUES (%s, %d, %d, %d, %d, %s, %s, %s, %s, %s)',
             $event, $scope['campaign_id'], $scope['studio_id'], $scope['profile_id'], $recordId,
-            mb_substr($feed['title'], 0, 255), $feed['body'], 'off', $to ? implode(', ', $to) : null, Util::now()
+            mb_substr($feed['title'], 0, 255), $feed['body'], 'off', $all ? implode(', ', $all) : null, Util::now()
         ));
         if (!$rows) {
             return; // already announced (or the table is missing): never send twice
         }
         $id = (int) $wpdb->insert_id;
-        if (!$to) {
+        if (!$mails) {
             return;
         }
         $subject = str_replace(["\r", "\n"], ' ', strtr($cfg['subject'], $vars));
-        $sent    = false;
-        try {
-            $sent = wp_mail($to, $subject, strtr($cfg['body'], $vars));
-        } catch (\Throwable $ex) {
-            error_log('Vorwerk Earning Portal: wp_mail failed: ' . $ex->getMessage());
+        $body    = strtr($cfg['body'], $vars);
+        $sent    = true;
+        foreach ($mails as $list) {
+            try {
+                $sent = wp_mail($list, $subject, $body) && $sent;
+            } catch (\Throwable $ex) {
+                $sent = false;
+                error_log('Vorwerk Earning Portal: wp_mail failed: ' . $ex->getMessage());
+            }
         }
         Repository::update('notifications', ['email_status' => $sent ? 'sent' : 'failed'], ['id' => $id]);
     }
