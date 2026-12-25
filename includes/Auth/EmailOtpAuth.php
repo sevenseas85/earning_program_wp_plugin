@@ -225,7 +225,7 @@ final class EmailOtpAuth
 
     // --------------------------------------------------------------- helpers
 
-    private static function new_code(): string
+    public static function new_code(): string
     {
         return str_pad((string) random_int(0, 999999), 6, '0', STR_PAD_LEFT);
     }
@@ -246,7 +246,7 @@ final class EmailOtpAuth
         return (int) get_transient(self::fails_key($userId)) >= self::CODE_MAX_FAILS;
     }
 
-    private static function rate_limited(): \WP_Error
+    public static function rate_limited(): \WP_Error
     {
         return new \WP_Error('vw_rate_limited', __('Too many attempts. Please try again in 15 minutes.', 'vorwerk-earning-portal'), ['status' => 429]);
     }
@@ -267,9 +267,9 @@ final class EmailOtpAuth
         return $data;
     }
 
-    private static function bump(string $key): void
+    public static function bump(string $key, int $window = self::LOGIN_WINDOW): void
     {
-        set_transient($key, (int) get_transient($key) + 1, self::LOGIN_WINDOW);
+        set_transient($key, (int) get_transient($key) + 1, $window);
     }
 
     private static function send_mail(\WP_User $user, string $otp): bool

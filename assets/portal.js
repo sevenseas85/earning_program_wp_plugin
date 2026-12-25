@@ -7,7 +7,7 @@ document.addEventListener('alpine:init', () => {
     cfg: window.VW_PORTAL,
     nonce: window.VW_PORTAL.nonce,
 
-    step: 'login', // login | otp | app | foreign
+    step: 'login', // login | otp | forgot | reset | app | foreign
     busy: false,
     error: '',
     info: '',
@@ -15,6 +15,7 @@ document.addEventListener('alpine:init', () => {
 
     form: { identifier: '', password: '' },
     otp: '',
+    reset: { code: '', next: '', confirm: '' }, // forgot password
     challenge: '',
     emailHint: '',
     expiresLeft: 0,
@@ -198,8 +199,56 @@ document.addEventListener('alpine:init', () => {
       });
     },
 
+    // ----------------------------------------------------- forgot password
+    openForgot() {
+      clearInterval(this.timer);
+      this.form.password = '';
+      this.error = '';
+      this.info = '';
+      this.step = 'forgot';
+      this.$nextTick(() => this.$refs.forgot && this.$refs.forgot.focus());
+    },
+
+    submitForgot() {
+      return this.run(async () => {
+        const d = await this.api('POST', 'auth/forgot-password', { identifier: this.form.identifier });
+        this.challenge = d.challenge_token;
+        this.expiresLeft = d.expires_in;
+        this.resendLeft = d.resend_in;
+        this.reset = { code: '', next: '', confirm: '' };
+        this.info = '';
+        this.step = 'reset';
+        this.startTimers();
+        this.$nextTick(() => this.$refs.resetCode && this.$refs.resetCode.focus());
+      });
+    },
+
+    async submitReset() {
+      this.info = '';
+      if (this.reset.next.length < 8) { this.error = this.t('pw_short'); return; }
+      if (this.reset.next !== this.reset.confirm) { this.error = this.t('pw_mismatch'); return; }
+      await this.run(async () => {
+        await this.api('POST', 'auth/reset-password', {
+          challenge_token: this.challenge, code: this.reset.code, new: this.reset.next, confirm: this.reset.confirm,
+        });
+        clearInterval(this.timer);
+        window.location.reload(); // signed in: show the dashboard
+      });
+    },
+
+    resendReset() {
+      return this.run(async () => {
+        const d = await this.api('POST', 'auth/resend-reset', { challenge_token: this.challenge });
+        this.expiresLeft = d.expires_in;
+        this.resendLeft = d.resend_in;
+        this.reset.code = '';
+        this.info = this.t('reset_resent');
+      });
+    },
+
     backToLogin() {
       clearInterval(this.timer);
+      this.reset = { code: '', next: '', confirm: '' };
       this.step = 'login';
       this.error = '';
       this.info = '';

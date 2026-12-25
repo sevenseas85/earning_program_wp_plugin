@@ -12,6 +12,8 @@ final class Strings
             'resend'           => __('Resend code', 'vorwerk-earning-portal'),
             'resend_in'        => __('Resend code in %ss', 'vorwerk-earning-portal'),
             'code_resent'      => __('A new code has been sent.', 'vorwerk-earning-portal'),
+            'send_code'        => __('Send code', 'vorwerk-earning-portal'),
+            'reset_resent'     => __('If the account exists, a new code has been sent.', 'vorwerk-earning-portal'),
             'request_failed'   => __('Request failed (%s)', 'vorwerk-earning-portal'),
             'studio_owner'     => __('Studio Owner', 'vorwerk-earning-portal'),
             'advisor'          => __('Advisor', 'vorwerk-earning-portal'),

@@ -3,7 +3,7 @@ Tags: earning, rewards, sales, enrollment
 Requires at least: 5.8
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 2.12.0
+Stable tag: 2.13.0
 License: GPLv2 or later
 
 Studio Owner / Advisor Earning Programs (TM7): enrollment, serial-number sales, rewards, email-OTP login.
@@ -23,6 +23,10 @@ Requirements: WordPress 5.8+, PHP 7.4+, MySQL 5.6.5+ or MariaDB 10.0+ (InnoDB).
 Later versions appear under Dashboard → Updates like any other plugin, and the auto-update toggle works.
 
 == Changelog ==
+
+= 2.13.0 =
+* Sign-in: "Quên mật khẩu?" lets portal users set a new password with a 6-digit code sent by email. They are signed in afterwards, and their other devices are signed out.
+* The reply never tells whether an account exists. Codes last 10 minutes and work once; requests and wrong codes are limited per account and per IP address.
 
 = 2.12.0 =
 * Portal: new tab "Thể lệ chương trình" with the rules and conditions of the selected program, for signed-in users only.

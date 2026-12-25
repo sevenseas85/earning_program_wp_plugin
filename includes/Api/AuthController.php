@@ -2,16 +2,20 @@
 namespace Vorwerk\Portal\Api;
 
 use Vorwerk\Portal\Auth\EmailOtpAuth;
+use Vorwerk\Portal\Auth\PasswordReset;
 use Vorwerk\Portal\Data\Audit;
 
 final class AuthController extends BaseController
 {
     public function register(): void
     {
-        // Public by design: these establish identity. Brute force is limited inside EmailOtpAuth.
+        // Public by design: these establish identity. Brute force is limited inside EmailOtpAuth and PasswordReset.
         $this->route('/auth/login', 'POST', [$this, 'login'], '__return_true');
         $this->route('/auth/verify-otp', 'POST', [$this, 'verify'], '__return_true');
         $this->route('/auth/resend-otp', 'POST', [$this, 'resend'], '__return_true');
+        $this->route('/auth/forgot-password', 'POST', [$this, 'forgot_password'], '__return_true');
+        $this->route('/auth/resend-reset', 'POST', [$this, 'resend_reset'], '__return_true');
+        $this->route('/auth/reset-password', 'POST', [$this, 'reset_password'], '__return_true');
         $this->route('/auth/logout', 'POST', [$this, 'logout'], 'is_user_logged_in');
         $this->route('/auth/change-password', 'POST', [$this, 'change_password'], 'is_user_logged_in');
     }
@@ -32,6 +36,26 @@ final class AuthController extends BaseController
     {
         $res = EmailOtpAuth::resend((string) $r->get_param('challenge_token'));
         return is_wp_error($res) ? $res : rest_ensure_response($res);
+    }
+
+    public function forgot_password(\WP_REST_Request $r)
+    {
+        return rest_ensure_response(PasswordReset::request((string) $r->get_param('identifier')));
+    }
+
+    public function resend_reset(\WP_REST_Request $r)
+    {
+        return rest_ensure_response(PasswordReset::resend((string) $r->get_param('challenge_token')));
+    }
+
+    public function reset_password(\WP_REST_Request $r)
+    {
+        return rest_ensure_response(PasswordReset::confirm(
+            (string) $r->get_param('challenge_token'),
+            (string) $r->get_param('code'),
+            (string) $r->get_param('new'),
+            (string) $r->get_param('confirm')
+        ));
     }
 
     public function logout()
